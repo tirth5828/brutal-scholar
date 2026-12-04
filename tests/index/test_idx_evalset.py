@@ -139,8 +139,8 @@ def test_the_runner_is_skipped_without_a_local_config(runner, tmp_path, capsys):
     assert capsys.readouterr().out.strip() == "skipped: no local.json"
 
 
-def test_no_local_config_is_committed_and_it_is_ignored():
-    assert not (EVAL_DIR / "local.json").exists()
+def test_the_local_config_is_ignored_by_git():
+    # A developer's own local.json may exist (it names their paper folders); it must never be committed.
     ignore = (REPO / ".gitignore").read_text(encoding="utf-8")
     assert "evals/retrieval/local.json" in ignore and "evals/retrieval/out/" in ignore
 
