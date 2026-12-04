@@ -155,7 +155,8 @@ class Index:
         fp_embed = self.embedder.fingerprint
         desired: dict[str, tuple[str, list[Row]]] = {}
         for entry in self.store.iter_entries():
-            ref = self.store.best_text(entry.id)
+            # The recipe was measured on pypdf text, so the front and intro rows use it when it exists.
+            ref = self.store.text_for(entry.id, "pypdf") or self.store.best_text(entry.id)
             rows = index_rows(entry, ref.markdown if ref else None)
             if rows:
                 desired[entry.id] = (_fingerprint(rows, fp_embed), rows)

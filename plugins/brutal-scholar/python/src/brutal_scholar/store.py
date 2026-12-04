@@ -145,6 +145,20 @@ class Store:
         write_text_atomic(path, markdown)
         return path
 
+    def text_for(self, entry_id: str, parser: str) -> TextRef | None:
+        """The extracted text one parser produced (newest file first), or None."""
+        tdir = self._dir(entry_id) / "text"
+        if not tdir.is_dir():
+            return None
+        entry = self.get(entry_id)
+        order = [f.sha1[:TEXT_KEY_LEN] for f in reversed(entry.files)]
+        found = sorted((p for p in tdir.glob(f"*.{parser}.md")),
+                       key=lambda p: (order.index(p.name.split(".")[0]) if p.name.split(".")[0] in order else len(order), p.name))
+        if not found:
+            return None
+        p = found[0]
+        return TextRef(path=str(p), key=p.name.split(".")[0], parser=parser, markdown=read_text(p))
+
     def best_text(self, entry_id: str) -> TextRef | None:
         """The best extracted text of the entry: by parser preference, newest file first."""
         tdir = self._dir(entry_id) / "text"

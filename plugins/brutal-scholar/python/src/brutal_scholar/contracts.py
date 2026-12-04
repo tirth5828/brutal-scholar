@@ -7,7 +7,9 @@ workstream owns its module and may add private helpers freely.
   scan.py      iter_candidates(roots, rules) -> Iterator[Candidate]   # names and stat only
                probe_pdf(path) -> Probe                               # THE ONLY place a PDF is opened
   store.py     Store(paths): get, iter_entries, create, update, attach_file, merge,
-               write_text, best_text
+               write_text, text_for, best_text
+  kinds.py     decide_kind(authors, *, has_public_record, identity, is_latex_project) -> (Kind, confirmed)
+  safety.py    clean(text, limit) ; CONTENT_NOTICE          # all document text leaving the command
   identity.py  normalise_ids(ids) -> Ids ; IdentityIndex(store).find(...) -> Match | None
   text.py      pages_to_markdown(pages) -> str ; split_pages(md) -> list[str]
                front(md) -> Front ; chunk(md, size) -> list[Chunk]
