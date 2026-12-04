@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.worktrees/
+dist/
+build/
+*.egg-info/
+# local-only acceptance corpus paths and outputs
+evals/retrieval/local.json
+evals/retrieval/out/

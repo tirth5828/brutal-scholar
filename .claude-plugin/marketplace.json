@@ -1,0 +1,12 @@
+{
+  "name": "brutal-scholar-marketplace",
+  "owner": { "name": "tirth5828" },
+  "description": "brutal-scholar: a key-free research assistant for Claude Code",
+  "plugins": [
+    {
+      "name": "brutal-scholar",
+      "source": "./plugins/brutal-scholar",
+      "description": "A key-free research assistant: a library of your papers, an idea bank and a brutal draft reviewer, on a data folder you own."
+    }
+  ]
+}
