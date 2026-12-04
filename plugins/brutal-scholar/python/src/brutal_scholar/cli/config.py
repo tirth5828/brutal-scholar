@@ -132,7 +132,16 @@ def _set(args, paths, cfg) -> dict:
         raise UsageError(f"Cannot set {args.key!r} this way.", "Scalar settings only: " + ", ".join(scalars) +
                          ". Use set-author, add-folder and add-bib for the others.")
     old = d[args.key]
-    if isinstance(old, bool):
+    if args.key == "embed_threads":           # a number, or none to let the model use every core
+        word = args.value.strip().lower()
+        if word in ("", "none", "auto", "all", "0"):
+            new = None
+        elif word.isdigit():
+            new = int(word)
+        else:
+            raise UsageError(f"embed_threads needs a whole number or none, not {args.value!r}.",
+                             "For example: brutal-scholar config set embed_threads 4")
+    elif isinstance(old, bool):
         word = args.value.strip().lower()
         if word not in ("1", "true", "yes", "on", "0", "false", "no", "off"):
             raise UsageError(f"{args.key} is on or off, not {args.value!r}.", "Use true or false.")

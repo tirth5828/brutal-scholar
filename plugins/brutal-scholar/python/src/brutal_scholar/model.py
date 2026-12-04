@@ -7,6 +7,7 @@ kind (own paper, draft, reference, lead). Plain files are the source of truth
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field, fields
+import unicodedata
 from datetime import datetime, timezone
 from typing import Any, Literal
 
@@ -30,6 +31,23 @@ Origin = Literal["user", "fetched"]
 
 def now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def shown_path(path: Any, limit: int = 400) -> str:
+    """A file path as it is printed for an agent: control and invisible characters dropped, at most `limit` long.
+
+    Unlike `safety.clean`, spaces are left exactly as they are and nothing is
+    appended: the path printed must still open the file.
+    """
+    from .safety import _INVISIBLE
+    text = _INVISIBLE.sub("", str(path or ""))
+    return "".join(ch for ch in text if unicodedata.category(ch)[0] != "C")[:limit]
+
+
+def _shown_word(value: Any, limit: int = 120) -> Any:
+    """A short machine-written field (an id, a state, a date) with nothing invisible in it."""
+    from .safety import clean
+    return clean(value, limit) if isinstance(value, str) else value
 
 
 def _from_dict(cls, data: dict | None):
@@ -86,7 +104,8 @@ class FileRef:
 @dataclass
 class Entry:
     id: str = ""                      # stable and opaque, e.g. "e-3fa9c1d2b7"; assigned by Store.create
-    slug: str = ""                    # readable folder name; may change on merge
+    slug: str = ""                    # readable folder name; never changes once assigned (a merged entry's
+                                      # folder stays under its slug as a redirect tombstone)
     schema: int = SCHEMA
     kind: Kind = "reference"
     kind_confirmed: bool = False      # False while a name-only author match awaits the researcher
@@ -134,36 +153,53 @@ class Entry:
         return cls(**kw)
 
     def view(self, body_limit: int = 4000) -> dict[str, Any]:
-        """The full entry for an agent: every document-derived field cleaned and capped.
+        """The full entry for an agent: every field cleaned and capped.
 
         RULE: anything the command prints for an agent comes from `summary()` or
         `view()`, never from `to_front_matter()` (that one is for writing files).
+        A file path keeps its spaces (it must still open the file); everything
+        else goes through `safety.clean`.
         """
-        from .safety import NAME_MAX, TITLE_MAX, clean
+        from .safety import NAME_MAX, clean
         d = self.summary()
+        oa = None
+        if self.oa:
+            oa = {"is_oa": self.oa.is_oa if isinstance(self.oa.is_oa, bool) else None,
+                  "license": clean(self.oa.license, NAME_MAX) or None, "url": clean(self.oa.url, 300) or None}
         d.update({
-            "title_source": self.title_source, "kind_confirmed": self.kind_confirmed,
+            "title_source": clean(self.title_source, NAME_MAX), "kind_confirmed": bool(self.kind_confirmed),
             "abstract": clean(self.abstract, 2500) or None,
-            "oa": asdict(self.oa) if self.oa else None,
-            "ideas": list(self.ideas), "resolve_state": self.resolve_state,
-            "files": [{"path": f.path, "sha1": f.sha1, "pages": f.pages, "arxiv_version": f.arxiv_version,
-                       "origin": f.origin, "missing": f.missing, "read": f.read, "cited": f.cited}
+            "oa": oa,
+            "ideas": [clean(i, NAME_MAX) for i in self.ideas], "resolve_state": _shown_word(self.resolve_state),
+            "files": [{"path": shown_path(f.path), "sha1": clean(f.sha1, 80), "pages": f.pages,
+                       "arxiv_version": clean(f.arxiv_version, 80) or None, "origin": clean(f.origin, 80),
+                       "missing": bool(f.missing), "read": bool(f.read), "cited": bool(f.cited)}
                       for f in self.files],
             "provenance": {clean(k, 40): clean(v, NAME_MAX) for k, v in self.provenance.items()},
-            "created": self.created, "updated": self.updated,
+            "created": _shown_word(self.created), "updated": _shown_word(self.updated),
             "notes": clean(self.body, body_limit),
         })
         return d
 
     def summary(self) -> dict[str, Any]:
-        """A compact view sized for an agent's context."""
+        """A compact view sized for an agent's context. Every string in it is cleaned."""
         from .safety import NAME_MAX, TITLE_MAX, clean
+        ids: dict[str, Any] = {}
+        for k, v in asdict(self.ids).items():
+            if isinstance(v, list):
+                v = [c for c in (clean(x, 200) for x in v) if c]
+            elif v is not None:
+                v = clean(v, 200)
+            if v:
+                ids[k] = v
         return {
-            "id": self.id, "slug": self.slug, "kind": self.kind, "title": clean(self.title, TITLE_MAX),
+            "id": _shown_word(self.id), "slug": _shown_word(self.slug), "kind": _shown_word(self.kind),
+            "title": clean(self.title, TITLE_MAX),
             "authors": [clean(a.name, NAME_MAX) for a in self.authors][:6],
             "venue": clean(self.venue, NAME_MAX) or None, "year": self.year,
-            "ids": {k: v for k, v in asdict(self.ids).items() if v},
-            "status": self.status, "projects": self.projects, "files": len(self.files),
+            "ids": ids,
+            "status": _shown_word(self.status), "projects": [clean(p, NAME_MAX) for p in self.projects],
+            "files": len(self.files),
         }
 
 
@@ -254,7 +290,7 @@ class Hit:
 class Match:
     entry_id: str
     by: str                           # "sha1" | "path" | "doi" | "arxiv" | "acl" | "openalex" | "fuzzy"
-    score: float = 1.0
+    score: float = 1.0                # 1.0 for an exact key (hash, path, identifier); title similarity / 100 for "fuzzy"
 
 
 @dataclass
@@ -274,9 +310,14 @@ class Resolved:
 
 @dataclass
 class SyncReport:
-    added: int = 0
-    removed: int = 0
+    """What one index sync did."""
+    added: int = 0                    # entries whose rows were written (new, or changed)
+    removed: int = 0                  # entries whose rows were deleted
     unchanged: int = 0
-    rows: int = 0
+    rows: int = 0                     # rows in the table afterwards
     rebuilt: bool = False
     seconds: float = 0.0
+    updated: int = 0                  # of `added`, the entries that replaced rows already in the index
+    embedded: int = 0                 # rows that went through the model
+    reused: int = 0                   # rows whose stored vector was kept because the text did not change
+    warnings: list[str] = field(default_factory=list)

@@ -54,6 +54,7 @@ _ABSTRACT_ORDER = (ARXIV, OPENALEX, CROSSREF, LOCAL_BIB)
 _OA_ORDER = (ARXIV, OPENALEX, CROSSREF)
 # Fields the researcher or the PDF step may have set that a source record does not overwrite.
 _USER = "user"
+PLACEHOLDER = "placeholder"          # Entry.title_source of a stand-in title such as "(unresolved) arXiv:2401.01234"
 _LOCAL_TEXT = ("", "pypdf", "pdf", "docling", "arxiv-html", "arxiv-latex")
 
 
@@ -357,7 +358,8 @@ def resolve(entry: Entry, *, sources: Sources | None = None, config: Config, off
     #    a reference or a lead, or a work an identifier lookup above has confirmed as public.
     title_refused = False
     if not fold.online and not waiting:
-        title = (base.title if base and base.title else entry.title) or ""
+        own_title = "" if entry.title_source == PLACEHOLDER else entry.title      # a stand-in title is not a title
+        title = (base.title if base and base.title else own_title) or ""
         authors = (base.authors if base and base.authors else entry.authors) or []
         if not may_search_title(entry, config, confirmed_by_id=fold.online):
             title_refused = True
@@ -384,8 +386,8 @@ def resolve(entry: Entry, *, sources: Sources | None = None, config: Config, off
 
     if fold.online:
         shown = fold.build("resolved", "; ".join(notes))
-        if entry.title and shown.title and shown.sources.get("title") != LOCAL_BIB \
-                and title_score(entry.title, shown.title) < 60:
+        if entry.title and entry.title_source != PLACEHOLDER and shown.title \
+                and shown.sources.get("title") != LOCAL_BIB and title_score(entry.title, shown.title) < 60:
             shown.note = (shown.note + "; " if shown.note else "") + "the source's title differs from the one on file"
         return shown
     if waiting:
@@ -420,6 +422,8 @@ def apply_resolved(entry: Entry, r: Resolved) -> Entry:
     """Fold what the resolver learned into the entry, recording where each field came from.
 
     A field the researcher set by hand (provenance "user") is never overwritten.
+    A placeholder title (title_source "placeholder", given to a paper added by its
+    ID while offline) is always replaced by the first real title.
     An abstract cut from the PDF is replaced by a source's; one from a source is kept.
     A resolved entry is never set back to a weaker state.
     """
@@ -429,9 +433,12 @@ def apply_resolved(entry: Entry, r: Resolved) -> Entry:
     def locked(name: str) -> bool:
         return entry.provenance.get(name) == _USER
 
-    if r.title and not locked("title"):
+    if r.title and (not locked("title") or entry.title_source == PLACEHOLDER):
+        was_placeholder = entry.title_source == PLACEHOLDER
         entry.title = r.title
-        entry.title_source = source_of("title", entry.title_source)
+        entry.title_source = source_of("title", "" if was_placeholder else entry.title_source)
+        if was_placeholder and not source_of("title"):
+            entry.provenance.pop("title", None)
         if source_of("title"):
             entry.provenance["title"] = source_of("title")
     if r.authors and not locked("authors"):

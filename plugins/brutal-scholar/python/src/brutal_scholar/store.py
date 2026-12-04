@@ -13,7 +13,9 @@ Store(paths)
     entry_dir(ref)                   the entry's folder (after any redirect)
     create(entry) / update(entry)    update writes nothing when nothing changed
     attach_file(id, FileRef)         one record per copy of the paper
+    detach_file(id, sha1_or_path)    drop a file's record and the text extracted from it
     merge(keep_id, drop_id)          fold one entry into another, leaving a tombstone
+    delete(id, force=False)          remove an entry's folder for good (the privacy purge; nothing else deletes)
     set_field(ref, field, value)     status | kind | project (+name / -name) | note; also
     set_status, set_kind, add_project, remove_project, add_note
     write_text, text_for, best_text  extracted text per file and parser
@@ -27,6 +29,8 @@ Rules this module keeps:
   without regard to case, and never changes once assigned.
 * A merged entry leaves a tombstone (`merged_into`), and `get` follows it to the survivor.
 * The researcher's own files are never opened, moved or deleted here: an entry only records them.
+* A field the researcher sets by hand (set_status, set_kind, add_project, ...) gets provenance
+  "user": the resolver never overwrites a field marked so.
 """
 from __future__ import annotations
 
@@ -44,7 +48,7 @@ import yaml
 
 from .contracts import PARSER_PREFERENCE, TEXT_KEY_LEN
 from .errors import BSError, NotFound, UsageError
-from .fsutil import append_jsonl, read_text, write_text_atomic
+from .fsutil import append_jsonl, read_text, remove, remove_tree, write_text_atomic
 from .identity import ascii_fold, family_name
 from .model import (KINDS, READING_STATUSES, Author, Entry, FileRef, Ids, OpenAccess, TextRef, now_iso)
 from .paths import DataPaths
@@ -329,7 +333,7 @@ class Store:
     # -- the id -> slug map ----------------------------------------------------
     @property
     def _map_file(self) -> Path:
-        return self.paths.cache / "library-map.jsonl"
+        return self.paths.library_map
 
     def _cached_map(self) -> dict[str, str]:
         cached: dict[str, str] = {}
@@ -542,7 +546,7 @@ class Store:
     # -- the snapshot: parsed entries, so a full pass need not parse 5,000 files ----
     @property
     def _snapshot_file(self) -> Path:
-        return self.paths.cache / "entries.jsonl"
+        return self.paths.entries_cache
 
     def _load_snapshot(self) -> dict[str, tuple[int, int, str]]:
         """slug -> (mtime_ns and size of the entry.md it was read from, the entry as JSON)."""
@@ -574,14 +578,7 @@ class Store:
 
     # -- writes (plain files first, always) ------------------------------------
     def _write(self, path: Path, text: str) -> None:
-        try:
-            write_text_atomic(path, text)
-        except BaseException:
-            try:                              # fsutil's temp file, left behind when the replace fails
-                os.unlink(path.with_name(path.name + f".tmp{os.getpid()}"))
-            except OSError:
-                pass
-            raise
+        write_text_atomic(path, text)         # removes its own temp file when the write fails
 
     def _claim_slug(self, base: str) -> str:
         """A free folder name for `base`, taken by creating the folder (so two processes cannot share one)."""
@@ -681,6 +678,89 @@ class Store:
             file.arxiv_version = file.arxiv_version or old.arxiv_version
             entry.files[same] = file
         return self.update(entry)
+
+    def detach_file(self, entry_id: str, sha1_or_path: str) -> Entry:
+        """Drop a file's record from its entry, and the text that was extracted from that file.
+
+        `sha1_or_path` is a file's SHA-1 or its path; every record it names goes
+        (the same bytes may be recorded at two paths, and one path may hold an
+        older, missing version beside the current one). The text files of a hash
+        are removed once no remaining record has that hash. The researcher's own
+        file is not touched. NotFound when the entry records no such file.
+        """
+        entry = self.get(entry_id)
+        sha1, path = _file_key(sha1_or_path, sha1_or_path)
+        gone = [f for f in entry.files if sha1 == _file_key(f.sha1, f.path)[0] or path == _file_key(f.sha1, f.path)[1]]
+        if not gone:
+            raise NotFound(f"Entry {entry.id} records no file {sha1_or_path!r}.",
+                           "Give the file's full SHA-1 or its path as the entry shows it.")
+        entry.files = [f for f in entry.files if not any(f is g for g in gone)]
+        kept_keys = {str(f.sha1 or "").lower()[:TEXT_KEY_LEN] for f in entry.files}
+        tdir = self.paths.library / entry.slug / "text"
+        for key in {str(f.sha1 or "").lower()[:TEXT_KEY_LEN] for f in gone} - kept_keys - {""}:
+            if tdir.is_dir():
+                for p in list(tdir.iterdir()):
+                    if p.name.lower().startswith(key + "."):
+                        remove(p)
+        try:
+            os.rmdir(tdir)                    # only when it is now empty
+        except OSError:
+            pass
+        self._drop_snapshot(entry.slug)       # the parsed copy may hold an abstract cut from the detached file
+        return self.update(entry)
+
+    def delete(self, entry_id: str, *, force: bool = False) -> None:
+        """Remove an entry for good: its folder (entry.md, extracted text, cards) and its cache lines.
+
+        This is for the privacy purge (an entry built from a file the researcher
+        then marked personal). Ordinary housekeeping merges or keeps; nothing
+        else in the package deletes an entry. The researcher's own files are not
+        touched. Refused while other entries redirect to this one (it survived a
+        merge); with `force=True` those redirect tombstones are removed with it.
+        """
+        entry = self.get_raw(entry_id)
+        redirects = [e for e in self.iter_entries(include_merged=True) if e.merged_into == entry.id and e.id != entry.id]
+        if redirects and not force:
+            raise BSError(f"{len(redirects)} merged entr{'y redirects' if len(redirects) == 1 else 'ies redirect'} "
+                          f"to {entry.id} ({', '.join(e.id for e in redirects[:5])}).",
+                          "Pass force=True to remove the entry and the redirects that point at it.",
+                          code="ENTRY_HAS_REDIRECTS")
+        for victim in [*redirects, entry]:
+            folder = self.paths.library / victim.slug
+            if not remove_tree(folder):
+                raise BSError(f"The folder {folder} could not be removed completely.",
+                              "Close any program holding a file in it, then run the command again.",
+                              code="DELETE_INCOMPLETE")
+            self._forget(victim.id, victim.slug)
+
+    def _forget(self, entry_id: str, slug: str) -> None:
+        """Take a deleted entry out of the id map, the folder listing and both cache files."""
+        self._generation += 1
+        self._folder_names().pop(slug.casefold(), None)
+        self._next_suffix.clear()             # the folder name is free again
+        if self._slug_by_id is not None:
+            self._slug_by_id.pop(entry_id, None)
+        cached = self._cached_map()
+        if entry_id in cached:                # appended lines included: rewrite the file without the id
+            cached.pop(entry_id)
+            try:
+                write_text_atomic(self._map_file, "".join(
+                    json.dumps({"id": i, "slug": s}) + "\n" for i, s in cached.items()))
+            except (OSError, ValueError):
+                pass
+        self._drop_snapshot(slug)
+
+    def _drop_snapshot(self, slug: str) -> None:
+        """Take one entry's parsed copy (its title and abstract) out of the snapshot cache."""
+        snapshot = self._load_snapshot()
+        if slug not in snapshot:
+            return
+        snapshot.pop(slug)
+        try:
+            write_text_atomic(self._snapshot_file, _SNAPSHOT_HEADER + "\n" + "".join(
+                f"{name}\t{mtime}\t{size}\t{line}\n" for name, (mtime, size, line) in snapshot.items()))
+        except (OSError, ValueError):
+            remove(self._snapshot_file)       # a cache: better gone than holding what was deleted
 
     def merge(self, keep_id: str, drop_id: str) -> Entry:
         """Fold the entry `drop_id` into `keep_id` and leave a redirect in its place.
@@ -799,6 +879,7 @@ class Store:
             raise UsageError(f"{status!r} is not a reading status.", f"Use one of: {', '.join(READING_STATUSES)}.")
         entry = self.get(ref)
         entry.status = status
+        entry.provenance["status"] = "user"
         return self._touch(entry)
 
     def set_kind(self, ref: str, kind: str) -> Entry:
@@ -816,6 +897,7 @@ class Store:
         entry = self.get(ref)
         if name.casefold() not in {p.casefold() for p in entry.projects}:
             entry.projects.append(name)
+            entry.provenance["projects"] = "user"
         return self._touch(entry)
 
     def remove_project(self, ref: str, project: str) -> Entry:
@@ -825,6 +907,7 @@ class Store:
             raise UsageError(f"The entry is not in a project named {name!r}.",
                              "Its projects are: " + (", ".join(entry.projects) or "none") + ".")
         entry.projects = [p for p in entry.projects if p.casefold() != name.casefold()]
+        entry.provenance["projects"] = "user"
         return self._touch(entry)
 
     def add_note(self, ref: str, text: str, *, day: str | None = None) -> Entry:

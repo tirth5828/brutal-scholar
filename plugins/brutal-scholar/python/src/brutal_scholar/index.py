@@ -35,8 +35,10 @@ import json
 import re
 import shutil
 import time
-from dataclasses import asdict, dataclass, field
-from typing import Callable
+import warnings
+from dataclasses import asdict, dataclass
+from datetime import timedelta
+from typing import Callable, Iterable
 
 from .contracts import (ABSTRACT_MIN_FOR_STANDALONE, CHUNK_MAX, CHUNK_MIN_CHARS, CHUNK_SIZE, EMBED_DIM,
                         INTRO_FALLBACK_CHARS, RECIPE, TIER_FRONT, TIER_INTRO, Embedder)
@@ -55,13 +57,7 @@ MODES = ("vector", "exact")
 _COLUMNS = ["entry_id", "tier", "ord", "text"]
 
 
-@dataclass
-class IndexSyncReport(SyncReport):
-    """SyncReport plus what this module can say about the run."""
-    updated: int = 0          # of `added`, the entries that replaced rows already in the index
-    embedded: int = 0         # rows that went through the model
-    reused: int = 0           # rows whose stored vector was kept because the text did not change
-    warnings: list[str] = field(default_factory=list)
+IndexSyncReport = SyncReport      # the fields this module added now live on model.SyncReport; the name is kept
 
 
 # ------------------------------------------------------------------ the frozen recipe
@@ -243,8 +239,16 @@ class Index:
         """The embedder, loaded on first use (reading the index status never loads a model)."""
         if self._embedder is None:
             from .embed import get_embedder
-            self._embedder = get_embedder()
+            self._embedder = get_embedder(configured_threads=self._configured_threads())
         return self._embedder
+
+    def _configured_threads(self) -> int | None:
+        """The data folder's `embed_threads` setting; the env var and `--threads` win over it (embed.threads_setting)."""
+        try:
+            from .config import load_config
+            return load_config(self.paths).embed_threads
+        except Exception:              # an unreadable config must not stop a search
+            return None
 
     def _expected_fp(self) -> str:
         if self._embedder is not None:
@@ -412,6 +416,51 @@ class Index:
 
     def _optimize(self, table) -> None:
         table.optimize()
+
+    def purge_deleted(self, entry_ids: Iterable[str] = ()) -> bool:
+        """Remove deleted rows from disk for good. True when the table's files now hold live rows only.
+
+        `entry_ids`: entries whose rows are deleted first (no model is needed for
+        that, unlike a sync). An entry that still exists gets its rows back from
+        its plain files at the next sync.
+
+        `table.delete` only marks rows: their text stays in the data files, and in
+        the files of every older table version, until it is compacted away. That
+        is fine for a cache, but not for text removed for privacy (a file the
+        researcher marked personal). This rewrites every fragment that carries a
+        deletion, rebuilds the keyword index over what is left, and deletes the
+        files of all older versions.
+
+        Checked on lancedb 0.42.1: `optimize(cleanup_older_than=timedelta(0),
+        delete_unverified=True, compaction_options={"materialize_deletions": True,
+        "materialize_deletions_threshold": 0.0})`. Without the threshold a fragment
+        keeps its deleted rows until a tenth of it is deleted. `delete_unverified`
+        also removes files a killed sync left half-written, which may hold the
+        same text. Ingest holds its run lock while it purges; a search or an
+        `index sync` running in another process at that very moment may fail and
+        is simply run again (the index is a cache: `index sync --rebuild` always
+        restores it).
+        """
+        table = self._table()
+        if table is None:
+            return True
+        ids = sorted({str(e) for e in entry_ids if e})
+        try:
+            if ids:
+                self._delete(table, ids)
+                table = self._table() or table
+            self._refresh_fts(table)          # the old keyword index held the deleted rows' words
+        except Exception:
+            return False
+        try:
+            with warnings.catch_warnings():   # lancedb warns that older versions go: that is the point here
+                warnings.simplefilter("ignore", UserWarning)
+                table.optimize(cleanup_older_than=timedelta(0), delete_unverified=True,
+                               compaction_options={"materialize_deletions": True,
+                                                   "materialize_deletions_threshold": 0.0})
+        except Exception:
+            return False
+        return True
 
     def sync(self, progress: Callable[[str], None] | None = None, *, dry_run: bool = False) -> SyncReport:
         """Make the table match the plain files. Idempotent; safe to rerun after a crash.

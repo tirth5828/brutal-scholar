@@ -191,19 +191,22 @@ def test_answer_personal_moves_it_to_the_skip_list_and_leaves_no_text(cli, tree,
 
 def test_answer_personal_removes_an_entry_already_built_from_the_file(cli, tree, paths, probes, library,
                                                                         grep_data, fwd):
-    """A file ingested as a paper, then found to be personal: its entry, text and index rows all go."""
+    """A file ingested as a paper, then found to be personal: its entry, its text and its index rows all go,
+    and no file anywhere under the data folder (the index and the caches included) still holds its text."""
     cli("ingest", tree, "--offline")
     cli("quarantine", "answer", "1", "--as", "paper", "--offline")
-    assert grep_data("river otters") != [] and len(library()) == 4
+    in_index = [p for p in grep_data("river otters") if os.path.relpath(p, paths.root).split(os.sep)[0] == "index"]
+    assert in_index != [] and len(library()) == 4
     entry = next(e for e in library() if e.files[0].path.endswith("unsure-report.pdf"))
     append_jsonl(paths.quarantine, {"path": entry.files[0].path, "sha1": entry.files[0].sha1, "guess": "paper",
                                     "reasons": ["the researcher asked again"], "at": now_iso()})
     code, out = cli("quarantine", "answer", "1", "--as", "personal")
     assert code == 0, out
-    assert out["data"]["items"][0]["removed"]["entries_removed"] == 1 and out["data"]["index"]["removed"] == 1
+    assert out["data"]["items"][0]["removed"] == {"entries_removed": 1, "files_detached": 0}
+    assert out["data"]["index_purged"] is True
     assert len(library()) == 3 and not paths.entry_dir(entry.slug).exists()
-    outside_index = [p for p in grep_data("river otters") if os.path.relpath(p, paths.root).split(os.sep)[0] != "index"]
-    assert outside_index == []
+    assert grep_data("river otters") == []                           # not in the library, the caches or the index
+    assert cli("index", "status")[1]["data"]["rows"] == 6
     assert read_json(paths.rules)["treat_as_paper"] == []            # the older answer is gone with it
     code, out = cli("search", "river otters pilot study", "-k", "5")
     assert entry.id not in [h["id"] for h in out["data"]["hits"]]
