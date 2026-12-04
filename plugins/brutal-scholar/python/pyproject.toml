@@ -25,3 +25,8 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/brutal_scholar"]
+
+[tool.uv]
+# A changed source file must rebuild the package. Without this, uv reuses its cached
+# build while the version is unchanged, and an install silently keeps the old code.
+cache-keys = [{ file = "pyproject.toml" }, { file = "src/**/*.py" }]
