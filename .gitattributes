@@ -3,4 +3,5 @@
 *.gz binary
 *.png binary
 tests/fixtures/** -text
+tests/sources/fixtures/** -text
 plugins/brutal-scholar/hooks/session-start text eol=lf

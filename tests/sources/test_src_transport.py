@@ -35,8 +35,10 @@ def test_only_user_agent_and_accept_are_sent(make_transport):
     opener = FakeOpener(ok())
     make_transport(opener).get(ARXIV, accept="application/atom+xml", purpose="test")
     sent = dict(opener.requests[0].header_items())
-    assert sent == {"User-agent": f"brutal-scholar/{__version__} (+https://github.com/tirth5828/brutal-scholar)",
-                    "Accept": "application/atom+xml"}
+    from brutal_scholar.contracts import USER_AGENT
+    assert sent == {"User-agent": USER_AGENT.format(version=__version__), "Accept": "application/atom+xml"}
+    # The User-Agent names the tool only: no person, account, email or URL.
+    assert sent["User-agent"] == f"brutal-scholar/{__version__}"
     assert opener.requests[0].get_method() == "GET"
     assert opener.requests[0].data is None
 

@@ -16,8 +16,12 @@ workstream owns its module and may add private helpers freely.
   identity.py  normalise_ids(ids) -> Ids ; IdentityIndex(store).find(...) -> Match | None
   text.py      pages_to_markdown(pages) -> str ; split_pages(md) -> list[str]
                front(md) -> Front ; chunk(md, size) -> list[Chunk]
-  http.py      Transport ; may_lookup(entry_or_probe, config) -> bool
-  resolve.py   resolve(entry, *, sources, config, offline) -> Resolved   # never raises on network failure
+  http.py      HttpTransport ; may_lookup(entry_or_probe, config) -> bool
+               may_search_title(entry, config, confirmed_by_id=False) -> bool   # a title is sent only for references and leads
+  resolve.py   resolve(entry, *, sources, config, offline, localbib, hints) -> Resolved   # never raises on network failure
+               default_sources(paths, config) -> Sources ; resolve_probe(probe, ...) ; apply_resolved(entry, r)
+               Provenance "user" marks a field the researcher edited by hand; the resolver never overwrites it.
+  arxiv_html.py  fetch_arxiv_markdown(arxiv_id, version, transport) -> str | None ; html_to_markdown(html) -> str
   localbib.py  LocalBib(paths).lookup(ids) -> Resolved | None            # offline, first resolver step
   index.py     index_rows(entry, text_md) -> list[Row]                   # pure; the frozen recipe
                Index(paths, store, embedder): sync, status, search, drop
@@ -61,7 +65,9 @@ PAGE_MARK = "<!-- page {n} -->"          # written before each page's text; n is
 MIN_PAGES, MAX_PAGES = 4, 120
 MIN_PAGE1_CHARS = 200
 
-USER_AGENT = "brutal-scholar/{version} (+https://github.com/tirth5828/brutal-scholar)"
+# Names the tool only. A project URL in every request from every install is the owner's call
+# (asked 2026-12-04); until then nothing here identifies a person or an account.
+USER_AGENT = "brutal-scholar/{version}"
 
 
 @runtime_checkable
@@ -86,3 +92,7 @@ class Transport(Protocol):
     caches, logs every request to the outbound log, and never reads the environment."""
 
     def get(self, url: str, *, accept: str = "application/json", purpose: str = "") -> Response: ...
+
+    def budget_left(self, host: str) -> int:
+        """Searches left today for a host with a daily budget (OpenAlex); a large number otherwise."""
+        ...
