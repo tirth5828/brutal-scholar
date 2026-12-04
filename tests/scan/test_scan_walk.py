@@ -6,8 +6,8 @@ import pytest
 
 from brutal_scholar.errors import BSError
 from brutal_scholar.fsutil import write_json_atomic
-from brutal_scholar.scan import (SKIP_DIRS, Rules, acl_from_name, arxiv_from_name, empty_rules, iter_candidates,
-                                 load_rules, looks_personal_name)
+from brutal_scholar.scan import (SKIP_DIRS, Rules, acl_from_name, arxiv_from_name, empty_rules, in_latex_project,
+                                 iter_candidates, load_rules, looks_personal_name)
 
 GARBAGE = b"not a pdf; opening this file would be a bug"
 
@@ -152,6 +152,23 @@ def test_rules_may_be_passed_compiled_or_empty(tmp_path, no_open):
     assert names(iter_candidates([tmp_path], compiled)) == ["b.pdf"]
     for nothing in (None, {}, empty_rules(), {"skip_folders": None, "unknown": 1}):
         assert names(iter_candidates([tmp_path], nothing)) == ["b.pdf", "a.pdf"]
+
+
+def test_in_latex_project(tmp_path, no_open):
+    touch(tmp_path / "proj" / "main.tex")
+    touch(tmp_path / "proj" / "Refs.BIB")
+    touch(tmp_path / "proj" / "main.pdf")
+    touch(tmp_path / "proj" / "build" / "main.pdf")
+    touch(tmp_path / "proj" / "build" / "deeper" / "main.pdf")
+    touch(tmp_path / "notes" / "notes.tex")
+    touch(tmp_path / "notes" / "notes.pdf")
+    touch(tmp_path / "papers" / "a.pdf")
+    assert in_latex_project(tmp_path / "proj" / "main.pdf") is True
+    assert in_latex_project(str(tmp_path / "proj" / "build" / "main.pdf")) is True     # one folder up
+    assert in_latex_project(tmp_path / "proj" / "build" / "deeper" / "main.pdf") is False
+    assert in_latex_project(tmp_path / "notes" / "notes.pdf") is False                 # .tex but no .bib
+    assert in_latex_project(tmp_path / "papers" / "a.pdf") is False
+    assert in_latex_project(tmp_path / "nowhere" / "x.pdf") is False
 
 
 def test_load_rules(tmp_path):

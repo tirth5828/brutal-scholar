@@ -5,6 +5,7 @@ Local signals only: nothing here touches the network.
     iter_candidates(roots, rules)   walk folders; names and stat only; opens nothing
     probe_pdf(path, candidate)      THE ONLY place in the package that opens a PDF; one open per file
     effective_verdict(probe, rules) the probe's verdict after the researcher's rules
+    in_latex_project(pdf_path)      is the PDF in a folder with .tex and .bib files? (names only)
     census(roots, rules)            names, counts and paths for the setup skill; opens nothing
     load_rules(path) / Rules        the researcher's scan rules (see below)
 
@@ -401,6 +402,24 @@ def _candidate(path: str, name: str, rules: Rules, seen: set[str], explicit: boo
         verdict = None
     return Candidate(path=_fwd(path), name=name, size=st.st_size, mtime_ns=st.st_mtime_ns, name_verdict=verdict,
                      arxiv_from_name=arx, arxiv_version_from_name=arxv, acl_from_name=acl)
+
+
+def in_latex_project(pdf_path: Path | str) -> bool:
+    """Does the PDF sit in a LaTeX project: a folder holding `.tex` and `.bib` files?
+
+    Looks at the PDF's own folder and the one above it (for `build/main.pdf`),
+    by name only. This is the `is_latex_project` that `kinds.decide_kind` takes.
+    """
+    folder = os.path.dirname(os.path.abspath(os.fspath(pdf_path)))
+    for here in (folder, os.path.dirname(folder)):
+        try:
+            with os.scandir(here) as it:
+                names = [e.name.lower() for e in it]
+        except OSError:
+            continue
+        if any(n.endswith(".tex") for n in names) and any(n.endswith(".bib") for n in names):
+            return True
+    return False
 
 
 # ---------------------------------------------------------------------------
