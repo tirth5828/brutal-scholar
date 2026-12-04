@@ -174,7 +174,7 @@ class Candidate:
     name: str
     size: int
     mtime_ns: int
-    name_verdict: Verdict | None = None    # "personal" when the name alone says so
+    name_verdict: Verdict | None = None    # "personal" when the name alone says so; "paper" when a rule accepts the path
     arxiv_from_name: str | None = None
     arxiv_version_from_name: str | None = None
     acl_from_name: str | None = None
@@ -197,7 +197,9 @@ class Probe:
     meta_title: str = ""
     author_lines: list[str] = field(default_factory=list)   # raw lines near the title; may be empty
     pages: list[str] | None = None    # page texts; None unless the verdict is paper or unsure
-    flags: list[str] = field(default_factory=list)          # e.g. "invisible-text", "line-numbers"
+    flags: list[str] = field(default_factory=list)          # "tiny-text", "line-numbers", "no-text-layer"
+    producer: str = ""                # the PDF's Producer and Creator fields, for the skip_producers rule
+    creator: str = ""
 
 
 @dataclass
