@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# SessionStart hook for the brutal-scholar plugin.
+#
+# Prints at most one line of context for Claude:
+#   * no pointer file            -> the plugin is installed but not set up
+#   * installed-version differs  -> the brutal-scholar command is out of date
+#   * otherwise                  -> nothing
+# It always exits 0, so it can never block a session.
+#
+# Shell builtins only. A SessionStart hook can run with an empty PATH, and on
+# Windows every fork under Git Bash costs tens of milliseconds, so this script
+# starts no other program: no command substitution, no pipe, no external tool.
+
+# The plugin root is the folder above this script. $0 is split on its last
+# / or \ (the Windows wrapper passes a Windows path).
+case "$0" in
+  */*|*\\*) SCRIPT_DIR="${0%[/\\]*}" ;;
+  *) SCRIPT_DIR="." ;;
+esac
+PLUGIN_ROOT="${SCRIPT_DIR}/.."
+
+# The app home holds the pointer to the data folder and the installed version.
+# It is the same place the command uses: BRUTAL_SCHOLAR_HOME when set, else
+# .brutal-scholar under the home folder. HOME is tried first, then USERPROFILE
+# (on Windows the two can differ, and the command follows USERPROFILE).
+app_home=""
+if [ -n "${BRUTAL_SCHOLAR_HOME:-}" ]; then
+  app_home="${BRUTAL_SCHOLAR_HOME}"
+else
+  for base in "${HOME:-}" "${USERPROFILE:-}"; do
+    [ -n "$base" ] || continue
+    [ -n "$app_home" ] || app_home="${base}/.brutal-scholar"
+    if [ -f "${base}/.brutal-scholar/config.json" ]; then
+      app_home="${base}/.brutal-scholar"
+      break
+    fi
+  done
+fi
+
+# Read the first line of a file into $line, without a subshell. Carriage
+# returns, spaces and tabs are dropped; a missing file gives an empty string.
+read_first_line() {
+  line=""
+  if [ -r "$1" ]; then
+    IFS= read -r line < "$1" || true
+  fi
+  line="${line//$'\r'/}"
+  line="${line//$'\t'/}"
+  line="${line// /}"
+}
+
+# Escape a string for a JSON value into $escaped (no subshell).
+escape_for_json() {
+  escaped="$1"
+  escaped="${escaped//\\/\\\\}"
+  escaped="${escaped//\"/\\\"}"
+  escaped="${escaped//$'\n'/\\n}"
+  escaped="${escaped//$'\r'/\\r}"
+  escaped="${escaped//$'\t'/\\t}"
+}
+
+message=""
+if [ -z "$app_home" ] || [ ! -f "${app_home}/config.json" ]; then
+  message="The brutal-scholar plugin is installed but not set up yet: no data folder is configured. If the user asks about their own paper library, their ideas or a review of their draft, tell them to run /brutal-scholar:setup first. Setup takes one sitting and asks before it changes anything."
+else
+  read_first_line "${PLUGIN_ROOT}/VERSION"
+  plugin_version="$line"
+  read_first_line "${app_home}/installed-version"
+  installed_version="$line"
+  if [ -n "$plugin_version" ] && [ "$installed_version" != "$plugin_version" ]; then
+    message="The brutal-scholar command on this machine is out of date (installed: ${installed_version:-not recorded}, plugin: ${plugin_version}). Tell the user that /brutal-scholar:setup will update it. Setup is safe to rerun and keeps their answers."
+  fi
+fi
+
+if [ -n "$message" ]; then
+  escape_for_json "$message"
+  # printf, not a heredoc (bash 5.3 can hang on one). A closed stdout must not
+  # turn into an error line at every session start, so the write error is dropped.
+  trap '' PIPE
+  printf '{\n  "hookSpecificOutput": {\n    "hookEventName": "SessionStart",\n    "additionalContext": "%s"\n  }\n}\n' "$escaped" 2>/dev/null || true
+fi
+
+exit 0
