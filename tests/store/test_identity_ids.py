@@ -82,6 +82,8 @@ def test_acl_table(raw, acl):
     (Ids(doi="10.48550/ARXIV.1706.03762v5"), Ids(arxiv="1706.03762")),
     (Ids(doi="10.48550/arXiv.hep-th/9901001"), Ids(arxiv="hep-th/9901001")),
     (Ids(doi="10.1000/real", alt_dois=["10.48550/arXiv.1706.03762"]), Ids(doi="10.1000/real", arxiv="1706.03762")),
+    (Ids(doi="10.48550/arXiv.1706.03762", alt_dois=["10.1000/real", "10.1000/other"]),
+     Ids(doi="10.1000/real", alt_dois=["10.1000/other"], arxiv="1706.03762")),                  # a real DOI takes the free slot
     (Ids(doi="10.48550/arXiv.1706.03762", arxiv="2401.00001"), Ids(arxiv="2401.00001")),      # the arXiv key wins
     (Ids(doi="10.18653/v1/2024.ACL-long.12"), Ids(doi="10.18653/v1/2024.acl-long.12", acl="2024.acl-long.12")),
     (Ids(doi="https://doi.org/10.18653/v1/P19-1001."), Ids(doi="10.18653/v1/p19-1001", acl="p19-1001")),

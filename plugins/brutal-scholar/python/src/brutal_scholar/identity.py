@@ -138,6 +138,8 @@ def normalise_ids(ids: Ids) -> Ids:
             primary = d
         elif d not in alts:
             alts.append(d)
+    if primary is None and alts:             # the DOI slot held an arXiv DOI or nothing usable
+        primary = alts.pop(0)
     return Ids(doi=primary, alt_dois=[d for d in alts if d != primary], arxiv=arxiv, acl=acl,
                openalex=normalise_openalex(ids.openalex), dblp=normalise_dblp(ids.dblp))
 

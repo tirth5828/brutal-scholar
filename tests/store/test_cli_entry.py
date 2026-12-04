@@ -135,6 +135,16 @@ def test_set_project_with_a_leading_dash_removes_it(cli, make):
     assert code == 0 and out["data"]["projects"] == []
 
 
+def test_options_may_follow_a_dash_value(make, data_dir, capsys):
+    import json
+
+    from brutal_scholar.cli import main
+    entry = make(projects=["savanna"])
+    code = main(["entry", "set", entry.id, "project", "-savanna", "--json", "--data-dir", str(data_dir)])
+    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert code == 0 and out["data"]["projects"] == []
+
+
 def test_set_note_takes_unquoted_words(cli, make):
     entry = make()
     code, out = cli("entry", "set", entry.id, "note", "read", "section", "3", "again")

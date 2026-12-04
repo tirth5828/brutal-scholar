@@ -38,6 +38,17 @@ def test_the_id_map_is_only_a_cache(make, fresh, paths):
     assert fresh().get(entry.id).slug == entry.slug
 
 
+def test_the_id_map_cannot_point_outside_the_library(make, fresh, paths):
+    make()
+    outside = paths.root / "outside"
+    outside.mkdir()
+    (outside / "entry.md").write_text("---\nid: e-planted\ntitle: Not In The Library\n---\n", encoding="utf-8")
+    with open(paths.cache / "library-map.jsonl", "a", encoding="utf-8") as fh:
+        fh.write('{"id": "e-planted", "slug": "../outside"}\n')
+    with pytest.raises(NotFound):
+        fresh().get("e-planted")
+
+
 def test_a_folder_the_researcher_renamed_is_found_under_its_new_name(make, fresh, paths):
     entry = make()
     (paths.library / entry.slug).rename(paths.library / "zebra-collars")

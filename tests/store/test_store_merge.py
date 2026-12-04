@@ -47,6 +47,17 @@ def test_merge_keeps_both_dois_and_fills_what_the_kept_entry_lacked(pair, store,
     assert got.title == keep.title                   # what the kept entry had stays
 
 
+def test_merge_keeps_what_a_newer_version_wrote_on_the_dropped_entry(pair, store, fresh, paths):
+    keep, drop = pair
+    path = paths.library / drop.slug / "entry.md"
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text.replace("\nfiles:\n- ", "\ncitation_count: 7\nfiles:\n- annotated: true\n  ", 1),
+                    encoding="utf-8", newline="\n")
+    store.merge(keep.id, drop.id)
+    raw = (paths.library / keep.slug / "entry.md").read_text(encoding="utf-8")
+    assert "citation_count: 7" in raw and "annotated: true" in raw
+
+
 def test_merge_leaves_a_redirect_and_get_follows_it(pair, store, fresh, paths):
     keep, drop = pair
     store.merge(keep.id, drop.id)

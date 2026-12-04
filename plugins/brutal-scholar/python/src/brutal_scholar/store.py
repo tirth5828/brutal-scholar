@@ -337,7 +337,9 @@ class Store:
             for line in read_text(self._map_file).splitlines():
                 try:
                     rec = json.loads(line)
-                    cached[str(rec["id"])] = str(rec["slug"])
+                    slug = str(rec["slug"])
+                    if os.path.basename(slug) == slug and slug not in ("", ".", ".."):   # a folder name, never a path
+                        cached[str(rec["id"])] = slug
                 except Exception:
                     continue                  # a torn last line
         except (OSError, UnicodeError):
@@ -702,8 +704,8 @@ class Store:
                 keep.files.append(f)
             else:
                 mine.read, mine.cited = mine.read or f.read, mine.cited or f.cited
-        if drop_unknown.get("files"):
-            keep._unknown = _merge_unknown({"files": drop_unknown["files"]}, keep_unknown)
+        if drop_unknown:                      # what a newer version wrote on the dropped entry, where the kept one has nothing
+            keep._unknown = _merge_unknown(drop_unknown, keep_unknown)
 
         marker = f"## Merged from {drop.id} "
         if drop.body.strip() and marker not in keep.body:
