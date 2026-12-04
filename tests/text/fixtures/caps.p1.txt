@@ -1,0 +1,37 @@
+COMMUNICATION-EFFICIENT FEDERATED KEYWORD SPOTTING
+WITH PARTIAL MODEL UPDATES
+Dee Placeholder, Eli Specimen
+Example Labs, Speech Group
+ABSTRACT
+Keyword spotting models run on devices whose audio never leaves
+the user's home, which makes federated learning a natural way to
+train them. The cost of federated training is dominated by the uplink:
+every round each device sends a full copy of the model. We study
+partial updates, in which a device trains and transmits only a subset
+of the layers chosen by a simple schedule. On a 35-word command
+set, sending the classifier and the last two convolutional blocks cuts
+uplink traffic by 71% and loses 0.4% absolute accuracy compared
+with full updates. The schedule needs no extra computation on the
+device, and it composes with quantisation of the transmitted weights.
+Index Terms— keyword spotting, federated learning, communication
+efficiency, on-device training
+1. INTRODUCTION
+Voice assistants wake when they hear a keyword. The detector runs
+all the time on a small processor, so it must be accurate, tiny and
+cheap. It is trained on recordings of the keyword, and the best
+recordings are those made by real users in real rooms. Collecting
+them centrally raises obvious privacy questions.
+Federated learning [1] trains a shared model without moving the
+data. In each round a server sends the current model to a sample
+of devices, each device improves it on local data, and the server
+averages the returned models. The audio stays where it was recorded.
+For keyword spotting this was shown to work at scale [2, 3], with
+accuracy close to centralised training.
+What federated training costs is bandwidth. A model of 300 k
+parameters is about 1.2 MB in 32-bit floats. Devices on home
+connections have slow uplinks, and a training run of a few thousand
+rounds with hundreds of devices per round moves terabytes of
+weights. Compression of the update helps [4], and so does training
+fewer rounds with more local steps, at some cost in accuracy when
+the data on devices differ.
+978-1-0000-0000-0/24/$31.00 ©2024 IEEE

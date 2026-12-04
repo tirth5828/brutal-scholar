@@ -1,0 +1,22 @@
+We take a different route and ask which parts of the model need to
+travel at all. The lower layers of an acoustic model compute generic
+features that change little after the first rounds, while the upper
+layers keep adapting to speakers and rooms. If a device trains and
+sends only the upper layers in most rounds, the uplink shrinks in
+proportion to the parameters left out.
+The contributions of this paper are a layer schedule for partial
+updates, an analysis of which layers matter on a public command
+set, and measurements of traffic and accuracy against full updates
+and against update quantisation.
+2. RELATED WORK
+Federated averaging [1] is the standard algorithm, and its
+communication cost has been attacked from several sides. Structured
+and sketched updates [4] compress what is sent. Federated dropout
+[5] trains a random sub-model on each device, which reduces both
+directions of traffic but changes the computation on the device.
+Layer freezing has been used to save computation in transfer
+learning; here the aim is to save transmission.
+3. METHOD
+3.1. Model
+The model is a residual convolutional network over 40 log-mel
+filterbank features, with six blocks and 295 k parameters.

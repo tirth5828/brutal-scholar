@@ -1,0 +1,58 @@
+Sparse Memory Stores for Retrieval-Augmented Generation
+Ada Example1 Bo Sample2 Cy Trial1
+1University of Somewhere 2Institute of Things
+{ada,cy}@somewhere.example bo@things.example
+Abstract
+Large language models answer questions flu-
+ently but often state facts that are out of date
+or were never true. Retrieval-augmented gen-
+eration addresses this by conditioning the
+model on passages fetched from an external
+store, yet dense stores grow with the cor-
+pus and are costly to refresh. We propose a
+sparse memory store that keeps one compact
+entry per entity and updates entries in place.
+On three open-domain question answering
+benchmarks the sparse store matches a dense
+index that is forty times larger, and it can be
+refreshed in minutes rather than hours. An
+ablation shows that most of the gain comes
+from entity-level deduplication, not from the
+retriever. We release the code and the stores.
+1 Introduction
+Neural language models store a great deal of
+world knowledge in their parameters (Petroni
+et al., 2019). That knowledge is frozen at train-
+ing time, so a deployed model keeps repeat-
+ing whatever was true when its corpus was
+collected. Retraining is expensive, and edit-
+ing individual facts in the weights does not
+yet scale beyond a few thousand edits.
+Retrieval-augmented generation (RAG)
+sidesteps the problem. A retriever selects pas-
+sages from an external store and the genera-
+tor conditions on them, so that updating the
+store updates the system. In practice the store
+is a dense vector index over every passage of
+arXiv:2403.01234v2 [cs.CL] 5 Mar 2024
+a large corpus. Such an index holds tens of
+millions of vectors, takes hours to rebuild, and
+contains many near-duplicate passages that
+describe the same fact in different words.
+We ask whether the store needs to be that
+large. Our starting observation is that most
+questions in open-domain benchmarks con-
+cern a single entity, and that the passages
+retrieved for them overlap heavily. If the
+store kept one short, canonical entry per
+entity, the retriever would have less to search
+and the generator less to read.
+This paper makes three contributions:
+- a sparse memory store with one entry per
+entity, built by clustering and summarising
+passages;
+- an update rule that rewrites an entry in
+place when new evidence arrives;
+- an evaluation on Natural Questions, Trivi-
+aQA and a new benchmark of facts that
+changed after the model's training cut-off.

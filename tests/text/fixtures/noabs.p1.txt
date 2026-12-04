@@ -1,0 +1,35 @@
+Journal of Applied Hydrology 61 (2023) 104–119
+Contents lists available at the publisher's site
+Snowmelt timing and late-summer streamflow
+in small alpine catchments
+Fay Sample a, Gus Example b
+a Mountain Research Station, Somewhere
+b Department of Geography, Elsewhere
+Late-summer streamflow in alpine catchments depends on how long
+the snowpack lasts. We analyse twenty-two years of discharge and
+snow records from nine catchments smaller than 30 km2 and find
+that each week of earlier melt-out lowers August flow by about
+6%. The effect is strongest in catchments with thin soils and little
+groundwater storage, where it is not offset by summer rain.
+© 2023 The Authors.
+1. Introduction
+Mountain rivers are fed by snow. In the Alps and in comparable
+ranges, between 40% and 70% of annual discharge leaves the
+headwaters as meltwater, and the timing of that release shapes the
+flow that reaches the valleys in summer (Barnett et al., 2005).
+Warming shifts the melt season earlier. Records from the last five
+decades show that the snowpack now disappears two to four weeks
+sooner at mid elevations than it did in the 1970s.
+An earlier melt does not simply move the hydrograph forward. Once
+the snow is gone, a catchment lives on what it has stored in soils,
+talus and bedrock, and on summer rain. Small headwater catchments
+store little. Their streams respond within days to the end of melt,
+and the weeks that follow are the weeks in which water is in
+greatest demand downstream for irrigation and hydropower.
+How strongly late-summer flow depends on melt timing has mostly
+been studied with models. Simulations agree on the sign of the
+effect but differ by a factor of three on its size, largely because
+they represent subsurface storage differently (Jenicek et al., 2016).
+Observational studies are fewer and have concentrated on large
+basins, in which reservoirs, glaciers and groundwater exchange
+blur the signal.

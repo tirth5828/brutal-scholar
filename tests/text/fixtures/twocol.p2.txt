@@ -1,0 +1,37 @@
+The sparse store is forty times smaller than
+the dense index it replaces, and exact-match
+accuracy drops by less than one point. On the
+changed-facts benchmark it is nine points bet-
+ter, because stale passages are overwritten in-
+stead of competing with fresh ones.
+2 Related Work
+Retrieval for generation. Early systems re-
+trieved with BM25 and read with an extrac-
+tive model (Chen et al., 2017). Dense passage
+retrieval replaced the sparse retriever with a
+bi-encoder (Karpukhin et al., 2020), and RAG
+and FiD trained the generator to use many
+passages at once (Lewis et al., 2020; Izacard
+and Grave, 2021).
+Compressing the store. Product quantisa-
+tion and dimensionality reduction shrink the
+vectors but keep one vector per passage. Our
+approach is orthogonal: it reduces the num-
+ber of entries. The closest work is entity-
+centric memory (de Jong et al., 2022), which
+stores mention encodings and cannot be edited
+as text.
+Knowledge editing. Methods such as ROME
+and MEMIT rewrite facts in the weights (Meng
+et al., 2022). They are precise for single facts
+but degrade after many edits, and an edit can-
+not be inspected the way a stored entry can.
+3 Method
+We describe the store, then the update rule.
+3.1 Building the store
+Let D be a corpus of passages. We link each
+passage to the entities it mentions and group
+the passages by their most salient entity. For
+each group a summariser writes an entry of at
+most 120 tokens.
+2

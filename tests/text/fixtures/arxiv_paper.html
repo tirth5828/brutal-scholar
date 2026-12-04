@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sparse Memory Stores for Retrieval-Augmented Generation</title>
+<base href="/html/2403.01234v2/">
+<style>.ltx_page_main { margin: 0 }</style>
+<script>window.reportIssue = function () { return "<div>not content</div>"; };</script>
+</head>
+<body>
+<header class="desktop_header"><a href="https://arxiv.org/">arXiv logo</a><nav><a href="/abs/2403.01234v2">Back to abstract page</a></nav></header>
+<div class="ltx_page_main">
+<nav class="ltx_page_navbar"><nav class="ltx_TOC"><ol class="ltx_toclist"><li class="ltx_tocentry"><a href="#S1">1 Introduction (contents entry)</a></li></ol></nav></nav>
+<div class="ltx_page_content">
+<article class="ltx_document ltx_authors_1line">
+<h1 class="ltx_title ltx_title_document">Sparse Memory Stores for Retrieval-Augmented Generation</h1>
+<div class="ltx_authors">
+<span class="ltx_creator ltx_role_author">
+<span class="ltx_personname">Ada Example
+</span><span class="ltx_author_notes">
+<span class="ltx_contact ltx_role_affiliation">University of Somewhere
+</span>
+<span class="ltx_contact ltx_role_email"><a href="mailto:ada@somewhere.example">ada@somewhere.example</a>
+</span></span></span>
+<span class="ltx_author_before">&amp;</span><span class="ltx_creator ltx_role_author">
+<span class="ltx_personname">Bo Sample<br class="ltx_break">Institute of Things
+</span></span>
+</div>
+<div class="ltx_abstract">
+<h6 class="ltx_title ltx_title_abstract">Abstract</h6>
+<p class="ltx_p">Large language models answer questions fluently but often state facts that are out of date.
+We propose a sparse memory store that keeps one compact entry per entity and updates entries in place.
+On three benchmarks the sparse store matches a dense index that is forty times larger, with
+<math alttext="k&lt;n" class="ltx_Math" display="inline" id="m1"><semantics><mrow><mi>k</mi><mo>&lt;</mo><mi>n</mi></mrow><annotation encoding="application/x-tex">k&lt;n</annotation></semantics></math>
+entries for <math alttext="n" class="ltx_Math" display="inline" id="m2"><semantics><mi>n</mi><annotation encoding="application/x-tex">n</annotation></semantics></math> passages.</p>
+</div>
+<section class="ltx_section" id="S1">
+<h2 class="ltx_title ltx_title_section"><span class="ltx_tag ltx_tag_section">1 </span>Introduction</h2>
+<div class="ltx_para" id="S1.p1">
+<p class="ltx_p">Neural language models store world knowledge in their parameters <cite class="ltx_cite ltx_citemacro_citep">[<a class="ltx_ref" href="#bib.bib1" title="">1</a>]</cite>.
+That knowledge is frozen at training time<span class="ltx_note ltx_role_footnote" id="footnote1"><sup class="ltx_note_mark">1</sup><span class="ltx_note_outer"><span class="ltx_note_content"><sup class="ltx_note_mark">1</sup><span class="ltx_tag ltx_tag_note">1</span>Editing the weights does not yet scale.</span></span></span>, so a deployed model repeats what was true when its corpus was collected.
+A fine of $5 per stale answer, or a literal &lt;div&gt; in the text, must stay text.</p>
+</div>
+<div class="ltx_para" id="S1.p2">
+<p class="ltx_p">Retrieval-augmented generation sidesteps the problem: a retriever selects passages from an external store and the generator conditions on them.</p>
+</div>
+<div class="ltx_para" id="S1.p3">
+<p class="ltx_p">This paper makes two contributions:</p>
+<ul class="ltx_itemize" id="S1.I1">
+<li class="ltx_item" style="list-style-type:none;"><span class="ltx_tag ltx_tag_item">•</span>
+<div class="ltx_para"><p class="ltx_p">a sparse store with one entry per entity;</p></div></li>
+<li class="ltx_item" style="list-style-type:none;"><span class="ltx_tag ltx_tag_item">•</span>
+<div class="ltx_para"><p class="ltx_p">an update rule that rewrites an entry in place.</p></div></li>
+</ul>
+</div>
+</section>
+<section class="ltx_section" id="S2">
+<h2 class="ltx_title ltx_title_section"><span class="ltx_tag ltx_tag_section">2 </span>Method</h2>
+<div class="ltx_para" id="S2.p1">
+<p class="ltx_p">Let <math alttext="\mathcal{D}" class="ltx_Math" display="inline" id="m3"><semantics><mi>D</mi></semantics></math> be a corpus. The retriever scores an entry <math alttext="e" class="ltx_Math" display="inline" id="m4"><semantics><mi>e</mi></semantics></math> for a question <math alttext="q" class="ltx_Math" display="inline" id="m5"><semantics><mi>q</mi></semantics></math> as</p>
+<table class="ltx_equation ltx_eqn_table" id="S2.E1">
+<tbody><tr class="ltx_equation ltx_eqn_row ltx_align_baseline">
+<td class="ltx_eqn_cell ltx_eqn_center_padleft"></td>
+<td class="ltx_eqn_cell ltx_align_center"><math alttext="s(q,e)=\frac{\exp(\mathbf{q}^{\top}\mathbf{e})}{\sum_{e^{\prime}}\exp(\mathbf{q}^{\top}\mathbf{e}^{\prime})}" class="ltx_Math" display="block" id="S2.E1.m1"><semantics><mrow><mi>s</mi><mo>=</mo><mfrac><mi>a</mi><mi>b</mi></mfrac></mrow></semantics></math></td>
+<td class="ltx_eqn_cell ltx_eqn_center_padright"></td>
+<td class="ltx_eqn_cell ltx_eqn_eqno ltx_align_middle ltx_align_right" rowspan="1"><span class="ltx_tag ltx_tag_equation ltx_align_right">(1)</span></td>
+</tr></tbody>
+</table>
+<p class="ltx_p">where bold letters are encodings.</p>
+</div>
+<section class="ltx_subsection" id="S2.SS1">
+<h3 class="ltx_title ltx_title_subsection"><span class="ltx_tag ltx_tag_subsection">2.1 </span>Update rule</h3>
+<div class="ltx_para" id="S2.SS1.p1">
+<p class="ltx_p">When new evidence arrives the entry is rewritten:</p>
+<table class="ltx_equationgroup ltx_eqn_align ltx_eqn_table" id="S2.EGx1">
+<tbody id="S2.E2"><tr class="ltx_equation ltx_eqn_row ltx_align_baseline">
+<td class="ltx_eqn_cell ltx_eqn_center_padleft"></td>
+<td class="ltx_td ltx_align_right ltx_eqn_cell"><math alttext="\displaystyle e_{t+1}" class="ltx_Math" display="inline" id="S2.E2.m1"><semantics><msub><mi>e</mi><mi>t</mi></msub></semantics></math></td>
+<td class="ltx_td ltx_align_left ltx_eqn_cell"><math alttext="\displaystyle=g(e_{t},x_{t})," class="ltx_Math" display="inline" id="S2.E2.m2"><semantics><mi>g</mi></semantics></math></td>
+<td class="ltx_eqn_cell ltx_eqn_center_padright"></td>
+<td class="ltx_eqn_cell ltx_eqn_eqno ltx_align_middle ltx_align_right" rowspan="1"><span class="ltx_tag ltx_tag_equation ltx_align_right">(2)</span></td>
+</tr></tbody>
+<tbody id="S2.E3"><tr class="ltx_equation ltx_eqn_row ltx_align_baseline">
+<td class="ltx_eqn_cell ltx_eqn_center_padleft"></td>
+<td class="ltx_td ltx_align_right ltx_eqn_cell"><math alttext="\displaystyle|e_{t+1}|" class="ltx_Math" display="inline" id="S2.E3.m1"><semantics><mi>e</mi></semantics></math></td>
+<td class="ltx_td ltx_align_left ltx_eqn_cell"><math alttext="\displaystyle\leq 120." class="ltx_Math" display="inline" id="S2.E3.m2"><semantics><mn>120</mn></semantics></math></td>
+<td class="ltx_eqn_cell ltx_eqn_center_padright"></td>
+<td class="ltx_eqn_cell ltx_eqn_eqno ltx_align_middle ltx_align_right" rowspan="1"><span class="ltx_tag ltx_tag_equation ltx_align_right">(3)</span></td>
+</tr></tbody>
+</table>
+</div>
+</section>
+</section>
+<section class="ltx_section" id="S3">
+<h2 class="ltx_title ltx_title_section"><span class="ltx_tag ltx_tag_section">3 </span>Experiments</h2>
+<div class="ltx_para" id="S3.p1">
+<p class="ltx_p">Table <a class="ltx_ref" href="#S3.T1" title=""><span class="ltx_text ltx_ref_tag">1</span></a> compares the stores and Table <a class="ltx_ref" href="#S3.T2"><span class="ltx_text ltx_ref_tag">2</span></a> gives the ablation.</p>
+</div>
+<figure class="ltx_table" id="S3.T1">
+<figcaption class="ltx_caption ltx_centering"><span class="ltx_tag ltx_tag_table">Table 1: </span>Exact match on two benchmarks and store size.</figcaption>
+<table class="ltx_tabular ltx_centering ltx_guessed_headers ltx_align_middle">
+<thead class="ltx_thead">
+<tr class="ltx_tr">
+<th class="ltx_td ltx_align_left ltx_th ltx_th_column ltx_th_row" rowspan="2">Store</th>
+<th class="ltx_td ltx_align_center ltx_th ltx_th_column" colspan="2">Exact match</th>
+<th class="ltx_td ltx_align_center ltx_th ltx_th_column" rowspan="2">Size (GB)</th>
+</tr>
+<tr class="ltx_tr">
+<th class="ltx_td ltx_align_center ltx_th ltx_th_column">NQ</th>
+<th class="ltx_td ltx_align_center ltx_th ltx_th_column">TriviaQA</th>
+</tr>
+</thead>
+<tbody class="ltx_tbody">
+<tr class="ltx_tr">
+<th class="ltx_td ltx_align_left ltx_th ltx_th_row">Dense</th>
+<td class="ltx_td ltx_align_center">44.5</td>
+<td class="ltx_td ltx_align_center">56.8</td>
+<td class="ltx_td ltx_align_center">64.0</td>
+</tr>
+<tr class="ltx_tr">
+<th class="ltx_td ltx_align_left ltx_th ltx_th_row">Sparse (ours)</th>
+<td class="ltx_td ltx_align_center"><span class="ltx_text ltx_font_bold">43.9</span></td>
+<td class="ltx_td ltx_align_center">56.1</td>
+<td class="ltx_td ltx_align_center"><math alttext="1.6" class="ltx_Math" display="inline" id="m6"><semantics><mn>1.6</mn></semantics></math></td>
+</tr>
+</tbody>
+</table>
+</figure>
+<figure class="ltx_table" id="S3.T2">
+<table class="ltx_tabular ltx_centering ltx_align_middle">
+<tbody class="ltx_tbody">
+<tr class="ltx_tr">
+<td class="ltx_td ltx_align_left ltx_border_tt">Retriever</td>
+<td class="ltx_td ltx_align_left ltx_border_tt">Deduplication</td>
+<td class="ltx_td ltx_align_center ltx_border_tt">EM</td>
+<td class="ltx_td ltx_align_center ltx_border_tt">Norm</td>
+</tr>
+<tr class="ltx_tr">
+<td class="ltx_td ltx_align_left ltx_border_t" rowspan="2">BM25</td>
+<td class="ltx_td ltx_align_left ltx_border_t">off</td>
+<td class="ltx_td ltx_align_center ltx_border_t">38.2</td>
+<td class="ltx_td ltx_align_center ltx_border_t"><math alttext="|e|=1" class="ltx_Math" display="inline" id="m7"><semantics><mn>1</mn></semantics></math></td>
+</tr>
+<tr class="ltx_tr">
+<td class="ltx_td ltx_align_left">on</td>
+<td class="ltx_td ltx_align_center">41.7</td>
+<td class="ltx_td ltx_align_center">a | b</td>
+</tr>
+<tr class="ltx_tr">
+<td class="ltx_td ltx_align_left ltx_border_bb ltx_border_t" rowspan="1">
+<table class="ltx_tabular ltx_align_middle">
+<tr class="ltx_tr"><td class="ltx_td ltx_align_left">Dense</td></tr>
+<tr class="ltx_tr"><td class="ltx_td ltx_align_left">bi-encoder</td></tr>
+</table>
+</td>
+<td class="ltx_td ltx_align_left ltx_border_bb ltx_border_t">on</td>
+<td class="ltx_td ltx_align_center ltx_border_bb ltx_border_t">43.9</td>
+</tr>
+</tbody>
+</table>
+<figcaption class="ltx_caption ltx_centering"><span class="ltx_tag ltx_tag_table">Table 2: </span>Ablation of the retriever and of deduplication.</figcaption>
+</figure>
+<figure class="ltx_figure" id="S3.F1"><img alt="Refer to caption" class="ltx_graphics" src="x1.png">
+<figcaption class="ltx_caption ltx_centering"><span class="ltx_tag ltx_tag_figure">Figure 1: </span>Refresh time against corpus size.</figcaption>
+</figure>
+</section>
+<section class="ltx_bibliography" id="bib">
+<h2 class="ltx_title ltx_title_bibliography">References</h2>
+<ul class="ltx_biblist">
+<li class="ltx_bibitem" id="bib.bib1">
+<span class="ltx_tag ltx_role_refnum ltx_tag_bibitem">[1]</span>
+<span class="ltx_bibblock">F. Petroni, T. Rocktäschel, and S. Riedel.
+</span>
+<span class="ltx_bibblock">Language models as knowledge bases?
+</span>
+<span class="ltx_bibblock">In <span class="ltx_text ltx_font_italic">Proceedings of EMNLP</span>, 2019.
+</span>
+</li>
+<li class="ltx_bibitem" id="bib.bib2">
+<span class="ltx_tag ltx_role_refnum ltx_tag_bibitem">[2]</span>
+<span class="ltx_bibblock">V. Karpukhin et al.
+</span>
+<span class="ltx_bibblock">Dense passage retrieval for open-domain question answering.
+</span>
+<span class="ltx_bibblock">In <span class="ltx_text ltx_font_italic">Proceedings of EMNLP</span>, 2020.
+</span>
+</li>
+</ul>
+</section>
+<section class="ltx_appendix" id="A1">
+<h2 class="ltx_title ltx_title_appendix"><span class="ltx_tag ltx_tag_appendix">Appendix A </span>Hyperparameters</h2>
+<div class="ltx_para" id="A1.p1">
+<p class="ltx_p">Entries are capped at 120 tokens.</p>
+</div>
+</section>
+</article>
+</div>
+<footer class="ltx_page_footer"><div class="ltx_page_logo">Generated by LaTeXML (footer)</div></footer>
+</div>
+<footer id="footer" class="ltx_document"><p>arXiv footer: contact and subscribe</p></footer>
+</body>
+</html>
