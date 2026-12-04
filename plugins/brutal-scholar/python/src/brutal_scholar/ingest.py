@@ -46,7 +46,7 @@ from .store import Store
 from .text import front, pages_to_markdown
 
 COUNT_KEYS = ("pdf", "new", "attached", "known", "personal", "not_paper", "unsure", "unreadable",
-              "skipped_by_rule", "unchanged", "opened", "did_not_finish", "superseded")
+              "skipped_by_rule", "unchanged", "opened", "did_not_finish", "superseded", "failed")
 ID_KEYS = ("doi", "arxiv", "acl", "openalex", "dblp")
 ANSWERS = ("paper", "not-paper", "personal")
 REMEMBER = ("file", "folder", "pattern")
@@ -131,6 +131,12 @@ def _ids_conflict(have: Ids, new: Ids) -> bool:
         return True
     return any(getattr(have, k) and getattr(new, k) and getattr(have, k) != getattr(new, k)
                for k in ("arxiv", "acl", "openalex"))
+
+
+def _learned(found) -> bool:
+    """Did a resolver add anything the kind decision could depend on?"""
+    return found is not None and bool(found.state == "resolved" or found.authors or found.sources
+                                      or not found.ids.is_empty())
 
 
 def _id_sources(cand: Candidate, ids: Ids) -> dict[str, str]:
@@ -313,7 +319,14 @@ class _Run:
             self._supersede(path, probe.sha1)              # an older version at this path is gone now
         entry, outcome = None, verdict
         if verdict == "paper":
-            entry, outcome = self._paper(probe, cand)
+            try:
+                entry, outcome = self._paper(probe, cand)
+            except Exception as exc:                       # one paper that cannot be stored must not stop the run
+                c["failed"] += 1
+                self.note(f"some papers could not be stored ({type(exc).__name__}); they are tried again next run")
+                self.say(f"could not store {path}: {type(exc).__name__}")
+                return {"path": path, "verdict": "paper", "outcome": "failed", "entry": None,
+                        "reasons": [f"it could not be stored: {type(exc).__name__}"]}
             c[outcome] += 1
             self.quarantine.remove(path)
         elif verdict == "personal":
@@ -381,8 +394,8 @@ class _Run:
             c["unsure"] += 1
             return {**out, "verdict": "unsure", "outcome": "unsure"}
         if verdict == "not-paper":
-            if says_paper:
-                return None                                # a rule learned since says it is one
+            if says_paper == "file":
+                return None                                # the researcher has since named this file a paper
             c["not_paper"] += 1
             return {**out, "verdict": "not-paper", "outcome": "not-paper"}
         if verdict == "unreadable":
@@ -506,14 +519,15 @@ class _Run:
             if getattr(ids, k):
                 prov[k] = id_source.get(k, "pdf-page-1")
         self._carry_flags(entry, probe, replace=True)
-        self._resolve(entry, online=False)
+        # The kind is decided from local signals first, so that a draft reaches no resolver at all,
+        # not even the offline one. It is decided again whenever a resolver adds to the record.
         self._decide_kind(entry, path)
+        if entry.kind != "draft" and _learned(self._resolve(entry, online=False)):
+            self._decide_kind(entry, path)
         if never_looked_up(entry):
             entry.resolve_state = "skipped"
-        elif self._may_go_online(entry):
-            found = self._resolve(entry, online=True)
-            if found is not None and found.state == "resolved":
-                self._decide_kind(entry, path)             # the confirmed record may carry the researcher's author ID
+        elif self._may_go_online(entry) and _learned(self._resolve(entry, online=True)):
+            self._decide_kind(entry, path)                 # the confirmed record may carry the researcher's author ID
         # The resolver may have named the work: it can be one the library already has.
         again = self.ident.find(entry.ids, title=entry.title if entry.title_source != "file-name" else None,
                                 first_author=entry.authors[0].name if entry.authors else None)
@@ -685,12 +699,17 @@ class _Run:
                 put("treat_as_paper" if as_kind == "paper" else "skip_name_patterns", g)
         elif remember == "folder":
             folders = sorted({it["path"].replace("\\", "/").rsplit("/", 1)[0] for it in items})
-            if as_kind != "paper":
+            if as_kind != "paper":                         # "skip this folder" must not hide papers
+                fix = "Use --remember pattern or --remember file for this answer."
                 roots = {norm_path(abs_path(x)) for x in self.config.paper_folders}
                 for f in folders:
                     if norm_path(f) in roots:
-                        raise UsageError(f"{f} is one of your paper folders: skipping it would hide every paper in it.",
-                                         "Use --remember pattern or --remember file for this answer.")
+                        raise UsageError(f"{f} is one of your paper folders: skipping it would hide every paper in it.", fix)
+                    held = sum(1 for refs in self.files.refs.values() for fr in refs
+                               if not fr.missing and norm_path(fr.path).startswith(norm_path(f) + "/"))
+                    if held:
+                        raise UsageError(f"{held} of the library's papers are in {f}: skipping the folder would "
+                                         "hide new papers there.", fix)
             for f in folders:
                 put("treat_as_paper" if as_kind == "paper" else "skip_folders", f)
         else:

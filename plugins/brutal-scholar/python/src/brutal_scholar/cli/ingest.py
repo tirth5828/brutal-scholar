@@ -53,8 +53,10 @@ def run(args, ctx):
                         sync_index=not args.no_index, limit=args.limit, rescan=args.rescan)
     for note in report.pop("notes", []):
         ctx.warn(note)
-    if report.get("quarantine"):
-        ctx.warn(f"{report['quarantine']} files wait for an answer: run `brutal-scholar quarantine list`.")
+    waiting = report.get("quarantine") or 0
+    if waiting:
+        ctx.warn(f"{waiting} file{' waits' if waiting == 1 else 's wait'} for an answer: "
+                 "run `brutal-scholar quarantine list`.")
     if not report.get("complete", True):
         ctx.warn("The --limit was reached before every file was looked at; run ingest again to continue.")
     return report

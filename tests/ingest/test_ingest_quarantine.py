@@ -97,6 +97,20 @@ def test_skipping_a_configured_paper_folder_is_refused(cli, tree, paths, probes)
     assert len(read_jsonl(paths.quarantine)) == 1 and not paths.rules.exists()
 
 
+def test_skipping_a_folder_that_holds_library_papers_is_refused(cli, root, paths, probes):
+    make_paper(root / "zebra.pdf", **PAPERS["zebra"])
+    make_paper(root / "unsure-notes.pdf", title="Some Notes Kept Beside The Papers",
+               abstract="These notes sit in the same folder as real papers. " * 5,
+               intro="An introduction that goes on for a while. " * 8, references=False)
+    cli("ingest", root, "--offline", "--no-index")
+    for answer in ("not-paper", "personal"):
+        code, out = cli("quarantine", "answer", "1", "--as", answer, "--remember", "folder")
+        assert code == 2 and "library's papers" in out["error"]["message"]
+    assert len(read_jsonl(paths.quarantine)) == 1 and not paths.rules.exists()
+    code, out = cli("quarantine", "answer", "1", "--as", "not-paper", "--remember", "file")
+    assert code == 0 and out["data"]["remaining"] == 0
+
+
 def test_answer_not_paper_remember_file_and_pattern(cli, root, paths, probes, library, fwd):
     for n in (1, 2, 3):
         make_paper(root / f"unsure-lecture-{n:02d}-notes.pdf", title=f"Lecture {n} Notes On Estimation",
@@ -151,6 +165,13 @@ def test_answer_paper_remember_folder_covers_the_rest_of_the_folder(cli, root, p
                intro="Otters were observed along four rivers. " * 8, references=False)
     code, out = cli("ingest", root, "--offline", "--no-index")
     assert out["data"]["new"] == 1 and out["data"]["unsure"] == 0 and len(library()) == 3
+
+    # The folder rule settles unsure files only. A plain non-paper there is settled once, not reopened every run.
+    make_plain(root / "reports" / "agenda.pdf", "Agenda for the meeting.", pages=1)
+    cli("ingest", root, "--offline", "--no-index")
+    probes.calls.clear()
+    code, out = cli("ingest", root, "--offline", "--no-index")
+    assert probes.calls == [] and out["data"]["not_paper"] == 1 and len(library()) == 3
 
 
 def test_answer_personal_moves_it_to_the_skip_list_and_leaves_no_text(cli, tree, paths, probes, library,

@@ -97,10 +97,11 @@ def test_kinds_and_who_may_be_looked_up(root, paths, probes, library, fake_kinds
     assert own.provenance["kind"] == "author-identity" and own.provenance["authors"] == "pdf-author-lines"
     assert [a.name for a in own.authors] == ["Dr Own", "Bo Sample"]
 
-    # A draft is never looked up: the offline step ran once (it reads local BibTeX only), the online step never.
+    # A draft reaches no resolver at all: not the online one, not even the offline one.
     assert (draft.kind, draft.kind_confirmed, draft.resolve_state) == ("draft", True, "skipped")
-    assert online(DRAFT) == [] and len([c for c in calls if c[1] and c[0].startswith(DRAFT)]) == 1
-    assert draft.venue is None
+    assert [c for c in calls if c[0].startswith(DRAFT)] == []
+    assert draft.venue is None and draft.provenance["kind"] == "author-identity"
+    assert len([c for c in calls if c[1]]) == 4               # every other new entry had its offline step
 
     # A name-only match with no public ID awaits the researcher, and stays on the machine until then.
     assert (namesake.kind, namesake.kind_confirmed, namesake.resolve_state) == ("own-paper", False, "skipped")
@@ -128,7 +129,7 @@ def test_offline_run_never_calls_the_online_resolver(root, paths, probes, librar
     monkeypatch.setattr(resolve, "default_sources", lambda: ["a-source"], raising=False)
     _authored(probes, _corpus(root))
     ingest(paths, [root], offline=True, config=Config(), sync_index=False)
-    assert [c for c in fake_resolver if not c["offline"]] == [] and len(fake_resolver) == 5
+    assert [c for c in fake_resolver if not c["offline"]] == [] and len(fake_resolver) == 4     # none for the draft
     ingest(paths, [root], offline=False, config=Config(offline=True), sync_index=False)     # the config says offline
     assert [c for c in fake_resolver if not c["offline"]] == []
     assert {e.resolve_state for e in library()} == {"local", "skipped"}
@@ -148,6 +149,25 @@ def test_a_latex_build_beside_the_pdf_is_passed_to_decide_kind(root, paths, prob
     make_paper(root / "downloads" / "quantum.pdf", **PAPERS["quantum"])
     ingest(paths, [root], config=Config(), sync_index=False)
     assert sorted(s["latex"] for s in fake_kinds) == [False, True]
+
+
+def test_a_paper_that_cannot_be_stored_does_not_stop_the_run(tree, paths, probes, library, monkeypatch):
+    from brutal_scholar.store import Store
+    real_create = Store.create
+
+    def picky(self, entry):
+        if entry.title.startswith("Error Mitigation"):
+            raise PermissionError("the folder is locked")
+        return real_create(self, entry)
+    monkeypatch.setattr(Store, "create", picky)
+    said = []
+    report = ingest(paths, [tree], config=Config(), sync_index=False, progress=said.append)
+    assert (report["new"], report["failed"], report["complete"]) == (2, 1, True)
+    assert any("could not be stored" in n for n in report["notes"]) and any("quantum.pdf" in m for m in said)
+    monkeypatch.setattr(Store, "create", real_create)
+    probes.calls.clear()
+    again = ingest(paths, [tree], config=Config(), sync_index=False)
+    assert probes.names() == ["quantum.pdf"] and again["new"] == 1 and len(library()) == 3
 
 
 def test_a_resolver_that_fails_does_not_stop_the_run(root, paths, probes, library, monkeypatch):

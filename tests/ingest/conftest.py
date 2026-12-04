@@ -45,6 +45,11 @@ class Probes:
         for prefix, (verdict, reasons) in self.pins.items():
             if name.startswith(prefix):
                 probe.verdict, probe.reasons = verdict, list(reasons)
+                if verdict == "personal":
+                    # Whatever a scanner may hand back for a personal file, ingest must write none of it.
+                    probe.pages = [PERSONAL_TEXT] * 4
+                    probe.title = probe.meta_title = f"Letter {SECRET}"
+                    probe.author_lines, probe.flags = [f"Sender {SECRET}"], [SECRET]
         if name in self.override:
             probe = self.override[name](probe)
         return probe
