@@ -146,7 +146,17 @@ def test_installed_version_missing_or_different_warns_with_the_reinstall_line(tm
     _, checks = run(tmp_path, installed_version=lambda: marked)
     c = checks["installed-version"]
     assert c["status"] == "warn"
-    assert 'uv tool install --python 3.12 --force -c "<plugin root>/python/constraints.txt"' in c["fix"]
+    assert "/brutal-scholar:setup" in c["fix"]
+    assert "`uv tool install --python 3.12 --force -c constraints.txt .`" in c["fix"]
+    assert "change into the folder `<plugin root>/python` first" in c["fix"]
+
+
+def test_the_reinstall_line_never_passes_a_path_to_uv():
+    """uv splits a path at a space, so the line installs `.` from inside the package folder."""
+    assert doctor.REINSTALL == "uv tool install --python 3.12 --force -c constraints.txt ."
+    assert '"' not in doctor.REINSTALL and "/" not in doctor.REINSTALL and "\\" not in doctor.REINSTALL
+    assert doctor.REINSTALL in doctor.REINSTALL_FIX and doctor.REINSTALL_FOLDER in doctor.REINSTALL_FIX
+    assert "uvx" not in doctor.REINSTALL_FIX and "pip" not in doctor.REINSTALL_FIX
 
 
 def test_the_real_installed_version_probe_reads_the_app_home():
@@ -378,6 +388,10 @@ def test_the_command_never_prints_a_planted_key_value(cli, monkeypatch, capsys):
     assert out["data"]["status"] in ("pass", "warn", "fail") and out["data"]["checks"]
     assert "planted-secret" not in json.dumps(out)
     assert "planted-secret" not in capsys.readouterr().err
+    keys = {c["id"]: c for c in out["data"]["checks"]}["key-variables"]
+    assert "FAKE_API_KEY" in keys["detail"], "the command scrubbed it, and doctor still names it"
+    # The command's own safety switches are settings, not keys.
+    assert "HF_HUB_DISABLE_IMPLICIT_TOKEN" not in keys["detail"] and "TOKENIZERS_PARALLELISM" not in keys["detail"]
 
 
 def test_a_fresh_process_reports_the_key_name_and_not_its_value(tmp_path):
@@ -398,6 +412,8 @@ def test_a_fresh_process_reports_the_key_name_and_not_its_value(tmp_path):
     payload = json.loads(out.strip().splitlines()[-1])
     checks = {c["id"]: c for c in payload["data"]["checks"]}
     assert "FAKE_API_KEY" in checks["key-variables"]["detail"]
+    assert "2 key-like" in checks["key-variables"]["detail"], "the two planted names and nothing else"
+    assert "HF_HUB" not in checks["key-variables"]["detail"] and "TOKENIZERS" not in checks["key-variables"]["detail"]
     assert checks["anthropic-api-key"]["status"] == "warn"
     assert payload["data"]["harness"] == "claude-code" and payload["data"]["edition"] == "full edition"
     assert checks["python"]["status"] == "pass" and checks["lib-lancedb"]["status"] == "pass"

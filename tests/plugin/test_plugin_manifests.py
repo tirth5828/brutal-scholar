@@ -53,5 +53,10 @@ def test_readme_and_install_carry_the_promises():
         assert "claude plugin update brutal-scholar@brutal-scholar-marketplace" in text
         assert "uvx brutal-scholar" not in text and "pip install brutal-scholar" not in text
         assert "C:/Users" not in text and "C:\\Users" not in text
+    # The clone route installs from inside the package folder (a path with a space breaks uv otherwise).
+    assert ('cd "brutal-scholar/plugins/brutal-scholar/python" && '
+            "uv tool install --python 3.12 --force -c constraints.txt .") in install
+    assert ('Set-Location "brutal-scholar/plugins/brutal-scholar/python"; '
+            "uv tool install --python 3.12 --force -c constraints.txt .") in install
     assert "Thank you to arXiv for use of its open access interoperability." in readme
     assert "OpenAlex (CC0), Crossref and dblp" in readme

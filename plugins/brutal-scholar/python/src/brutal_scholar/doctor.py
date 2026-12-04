@@ -32,10 +32,14 @@ REQUIRED_PYTHON = (3, 12)
 MIN_FREE_BYTES = 2 * 1024 ** 3
 
 SETUP = "/brutal-scholar:setup"
+# The install line is run from INSIDE the package folder and installs `.`: uv reads a
+# path given as the package as a requirement string and splits it at a space, so a plugin
+# folder under "C:/Users/Jane Doe/..." fails when its path is passed. `.` has no space.
 # `<plugin root>` is where the harness keeps the plugin. The setup skill fills it in.
-REINSTALL = ('uv tool install --python 3.12 --force -c "<plugin root>/python/constraints.txt" '
-             '"<plugin root>/python"')
-REINSTALL_FIX = f"Run {SETUP} (it reinstalls the command), or run: {REINSTALL}"
+REINSTALL = "uv tool install --python 3.12 --force -c constraints.txt ."
+REINSTALL_FOLDER = "<plugin root>/python"
+REINSTALL_FIX = (f"Run {SETUP} (it reinstalls the command). By hand: change into the folder "
+                 f"`{REINSTALL_FOLDER}` first, then run `{REINSTALL}`")
 
 # (module to import, distribution name). The libraries the command cannot work without.
 CORE_LIBRARIES = (("pypdf", "pypdf"), ("lancedb", "lancedb"), ("pyarrow", "pyarrow"),

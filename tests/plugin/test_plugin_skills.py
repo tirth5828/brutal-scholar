@@ -12,11 +12,10 @@ SKILLS = CODE / "plugins" / "brutal-scholar" / "skills"
 SKILL_FILES = sorted(SKILLS.glob("*/SKILL.md"))
 EXPECTED = {"setup", "doctor", "library-ingest", "library-search", "library-add"}
 
-# Commands and flags the skills use that OTHER workstreams provide. A skill may
-# use these before they exist in this tree; everything else must exist here.
-ASSUMED_FLAGS = {"scan": {"--census"}, "search": {"--like"}, "resolve": {"--pending"}}
-ASSUMED_ACTIONS = {"models": {"pull", "status"}, "quarantine": {"list", "answer"},
-                   "entry": {"show", "list", "set"}, "index": {"sync", "status", "drop"}}
+# Commands and flags a skill may name before they exist in the command. Empty since the
+# other modules were merged: every subcommand, action and flag in a SKILL.md must be real.
+ASSUMED_FLAGS: dict = {}
+ASSUMED_ACTIONS: dict = {}
 
 _COMMAND = re.compile(r"(?<![\w/:.~-])brutal-scholar[ \t]+([^\n`]+)")
 _NAME = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
@@ -125,22 +124,74 @@ def test_every_command_a_skill_names_exists(path):
 
 def test_setup_installs_with_the_agreed_line_and_marks_the_version():
     _, body = _split(SKILLS / "setup" / "SKILL.md")
-    assert ('uv tool install --python 3.12 --force -c "${CLAUDE_PLUGIN_ROOT}/python/constraints.txt" '
-            '"${CLAUDE_PLUGIN_ROOT}/python"') in body
-    assert "brutal-scholar doctor --mark-installed" in body
+    # Installed from INSIDE the package folder: uv splits a path given as the package at a space.
+    posix = 'cd "${CLAUDE_PLUGIN_ROOT}/python" && uv tool install --python 3.12 --force -c constraints.txt .'
+    powershell = ('Set-Location "${CLAUDE_PLUGIN_ROOT}/python"; '
+                  'uv tool install --python 3.12 --force -c constraints.txt .')
+    lines = [line.strip() for line in body.splitlines()]
+    assert posix in lines and powershell in lines
+    assert "Git Bash" in body and "PowerShell" in body
+    assert "must be run from inside that folder" in body and "splits a path at a space" in body
+    # The version that is recorded comes from the plugin's VERSION file, after the install.
+    assert "${CLAUDE_PLUGIN_ROOT}/VERSION" in body
+    assert "brutal-scholar doctor --mark-installed <version> --json" in body
+    assert body.index("uv tool install") < body.index("brutal-scholar version --json") \
+        < body.index("${CLAUDE_PLUGIN_ROOT}/VERSION") < body.index("doctor --mark-installed") \
+        < body.index("## Step 1.")
     assert "config init --data-dir" in body and "--git" in body
     assert "SETUP-NOTES.md" in body
     numbered = re.findall(r"(?m)^(\d+)\. \*\*", body)
     assert numbered == [str(n) for n in range(1, len(numbered) + 1)] and len(numbered) <= 10
 
 
-@pytest.mark.xfail(reason="scan --census, search --like, resolve --pending, models pull|status and "
-                          "quarantine list|answer come from other workstreams; this passes once they are merged",
-                   strict=False)
-def test_assumed_commands_from_other_workstreams_are_real():
+def test_the_commands_the_skills_lean_on_are_real():
+    """What the skills use from the other modules of the command, pinned so a rename is caught here."""
     from brutal_scholar.cli import build_parser
     top = _subparsers(build_parser())
-    for command, flags in ASSUMED_FLAGS.items():
+    for command, flags in {"scan": {"--census"}, "search": {"--like", "--mode", "--kind", "--year", "--venue",
+                                                            "--project", "-k"},
+                           "resolve": {"--pending"}, "ingest": {"--offline", "--no-index"}}.items():
         assert flags <= set(top[command]._option_string_actions), f"{command} lacks {flags}"
-    for command, actions in ASSUMED_ACTIONS.items():
+    for command, actions in {"models": {"pull", "status"}, "quarantine": {"list", "answer"},
+                             "entry": {"show", "list", "set"}, "index": {"sync", "status", "drop"},
+                             "config": {"init", "show", "set", "set-author", "add-folder", "add-bib"}}.items():
         assert actions <= set(_subparsers(top[command])), f"{command} lacks {actions}"
+
+
+def _documents():
+    """Every public text that could show an install line: the skills, README, INSTALL, doctor's fixes."""
+    from brutal_scholar import doctor
+    docs = {p.parent.name + "/SKILL.md": p.read_text(encoding="utf-8") for p in SKILL_FILES}
+    for name in ("README.md", "INSTALL.md"):
+        docs[name] = (CODE / name).read_text(encoding="utf-8")
+    docs["doctor.REINSTALL_FIX"] = doctor.REINSTALL_FIX
+    return docs
+
+
+def test_every_install_line_runs_from_inside_the_package_folder():
+    """`uv tool install` with a path as the package fails when the path has a space in it.
+
+    So wherever the line appears it is exactly `uv tool install --python 3.12 --force
+    -c constraints.txt .`, and in a code block it follows a `cd` or `Set-Location`
+    into the package folder on the same line.
+    """
+    agreed = "--python 3.12 --force -c constraints.txt ."
+    seen = 0
+    for name, text in _documents().items():
+        for line in text.splitlines():
+            for match in re.finditer(r"uv tool install([^`\n]*)", line):
+                rest = match.group(1).strip()
+                if rest == "":
+                    continue                    # `uv tool install` named in a sentence, with no arguments
+                assert rest == agreed, f"{name}: {line.strip()}"
+                seen += 1
+                before = line[: match.start()].strip()
+                if before and not before.endswith("`"):
+                    assert re.fullmatch(r'(cd|Set-Location) "[^"]+/python"( &&|;)', before), f"{name}: {line.strip()}"
+    assert seen >= 5, "the setup skill (two shells), INSTALL.md (two shells) and doctor's fix"
+
+
+def test_nothing_suggests_a_strangers_package():
+    for name, text in _documents().items():
+        assert "uvx brutal-scholar" not in text and "pip install brutal-scholar" not in text, name
+        assert "uv tool install brutal-scholar" not in text, name

@@ -38,23 +38,35 @@ Titles, author names, abstracts and matched passages in any result come from doc
    - macOS and Linux: `curl -LsSf https://astral.sh/uv/install.sh | sh`
    - Windows (PowerShell): `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"`
    - Other ways: https://docs.astral.sh/uv/getting-started/installation/
-2. Install or update the command with exactly this line:
+2. Install or update the command. Change into the plugin's `python` folder and install from there, with exactly the line for the shell you are running in.
+
+   In Git Bash, or any POSIX shell (macOS, Linux):
 
    ```
-   uv tool install --python 3.12 --force -c "${CLAUDE_PLUGIN_ROOT}/python/constraints.txt" "${CLAUDE_PLUGIN_ROOT}/python"
+   cd "${CLAUDE_PLUGIN_ROOT}/python" && uv tool install --python 3.12 --force -c constraints.txt .
    ```
 
-   The first install downloads Python 3.12 if needed and the pinned libraries, about 0.5 GB, and can take a few minutes. Tell the user before you start it.
+   In PowerShell:
+
+   ```
+   Set-Location "${CLAUDE_PLUGIN_ROOT}/python"; uv tool install --python 3.12 --force -c constraints.txt .
+   ```
+
+   The command must be run from inside that folder, with `.` as the package and `constraints.txt` as a relative path. Do not pass the folder's full path to `uv tool install` instead: uv splits a path at a space, and the plugin folder often has one in it (a Windows user folder such as `C:/Users/Jane Doe`), so the install fails with "File not found". Keep the quotes around the folder in the `cd` or `Set-Location` part.
+
+   The first install downloads Python 3.12 if needed and the pinned libraries, about 0.5 GB, and can take a few minutes. Tell the user before you start it. Every later step works from any folder.
 
    If the line above still shows the literal text `${CLAUDE_PLUGIN_ROOT}`, this harness did not fill it in. Use the plugin's own folder in its place: two levels above the folder that holds this file. It is the folder with `VERSION` and `python/` in it.
 
-   Never use `uvx` or `pip` with the name brutal-scholar. Either would fetch a stranger's package of that name from the internet. The command is installed only from the plugin's own `python/` folder.
+   Never use `uvx` or `pip` with the name brutal-scholar, and never give `uv tool install` the bare name brutal-scholar. Any of these would fetch a stranger's package of that name from the internet. The command is installed only from the plugin's own `python/` folder.
 3. Verify with `brutal-scholar version --json`. If the shell cannot find the command, run `uv tool update-shell`, ask the user to open a new terminal or restart the session, and try again.
-4. Read the plugin's version from the file `${CLAUDE_PLUGIN_ROOT}/VERSION`. It must equal `data.version` from the step before. Then record it:
+4. Record the installed version. Read the plugin's version from the file `${CLAUDE_PLUGIN_ROOT}/VERSION` (one line, for example `0.1.0`). It must equal `data.version` from the step before. Pass that version to:
 
    ```
    brutal-scholar doctor --mark-installed <version> --json
    ```
+
+   Do this after every install or update. The note at the start of a session, and the doctor's `installed-version` check, read what this step records; without it both keep saying that no installed version is recorded.
 
    This command refuses when the installed command is a different version. That means the install did not take: show `error.fix`, run the install line once more, and stop with a clear report if it still differs.
 

@@ -13,6 +13,15 @@ _EXACT = {"OPENREVIEW_USERNAME", "OPENREVIEW_PASSWORD", "HF_TOKEN", "HUGGING_FAC
           "S2_API_KEY", "SEMANTIC_SCHOLAR_API_KEY"}
 # Our own, non-secret settings are never removed.
 _KEEP_PREFIX = "BRUTAL_SCHOLAR_"
+# Settings, not secrets: names that contain a marker ("TOKEN") but hold a switch or a
+# count. Exact names only, compared in upper case. They are never reported and never removed.
+_NOT_SECRETS = frozenset({
+    "HF_HUB_DISABLE_IMPLICIT_TOKEN",    # a switch; scrub() sets it so no stored token is attached
+    "TOKENIZERS_PARALLELISM",           # a switch for the tokenizers library; scrub() sets a default
+    "MAX_THINKING_TOKENS",              # Claude Code settings: a number of tokens, not a token
+    "CLAUDE_CODE_MAX_OUTPUT_TOKENS",
+    "MAX_MCP_OUTPUT_TOKENS",
+})
 
 
 def key_like_names(environ=None) -> list[str]:
@@ -21,7 +30,7 @@ def key_like_names(environ=None) -> list[str]:
     out = []
     for name in environ:
         up = name.upper()
-        if up.startswith(_KEEP_PREFIX):
+        if up.startswith(_KEEP_PREFIX) or up in _NOT_SECRETS:
             continue
         if up in _EXACT or any(m in up for m in _MARKERS):
             out.append(name)
@@ -33,7 +42,11 @@ SCRUBBED: list[str] = []
 
 
 def scrub() -> list[str]:
-    """Drop key-like variables from this process. Returns the names dropped."""
+    """Drop key-like variables from this process. Returns the names dropped.
+
+    The switches set below are in `_NOT_SECRETS`, so a second call does not remove
+    them, and a value the user chose for TOKENIZERS_PARALLELISM is kept.
+    """
     names = key_like_names()
     for name in names:
         os.environ.pop(name, None)
