@@ -1,4 +1,4 @@
-"""ingest [roots] [--offline] [--limit N] [--rescan] | --status | --show-skipped | --forget-skipped PATH.
+"""ingest [roots] [--offline] [--limit N] [--rescan] [--deep-text] | --status | --show-skipped | --forget-skipped PATH.
 
 WORKSTREAM G owns this file. The report holds counts only; no document text is printed.
 """
@@ -14,6 +14,8 @@ def register(sub, common):
     p.add_argument("--no-index", action="store_true", help="skip the index sync at the end")
     p.add_argument("--limit", type=int, default=None, metavar="N",
                    help="open at most N files in this run (with --show-skipped: list at most N)")
+    p.add_argument("--deep-text", action="store_true",
+                   help="also store arXiv's own HTML text for arXiv papers (one paced request each; never offline)")
     p.add_argument("--rescan", action="store_true",
                    help="revisit every file the library knows: mark gone files missing, read changed ones again")
     p.add_argument("--status", action="store_true",
@@ -49,8 +51,12 @@ def run(args, ctx):
     roots = [r for r in roots if r.is_dir()]
     if not roots and not args.rescan:
         raise UsageError("None of the configured paper folders exists.", "Pass a folder, or fix them in setup.")
-    report = ing.ingest(paths, roots, offline=args.offline or cfg.offline, config=cfg, progress=ctx.progress,
-                        sync_index=not args.no_index, limit=args.limit, rescan=args.rescan)
+    offline = bool(args.offline or cfg.offline)
+    if args.deep_text and offline:
+        ctx.warn("--deep-text needs the network; this run is offline, so only the PDF text was stored.")
+    report = ing.ingest(paths, roots, offline=offline, config=cfg, progress=ctx.progress,
+                        sync_index=not args.no_index, limit=args.limit, rescan=args.rescan,
+                        deep_text=args.deep_text and not offline)
     for note in report.pop("notes", []):
         ctx.warn(note)
     waiting = report.get("quarantine") or 0

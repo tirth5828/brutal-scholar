@@ -269,7 +269,7 @@ def test_path_reused_for_a_different_work_makes_a_second_entry(root, paths, prob
     zebra, sourdough = by_title(entries, "Tracking Zebra"), by_title(entries, "Fermentation")
     assert zebra.ids.arxiv == "2501.00001" and zebra.files[0].missing is True
     assert sourdough.ids.arxiv == "2502.00002" and sourdough.files[0].missing is False
-    assert sourdough.provenance["arxiv"] == "pdf-page-1"
+    assert sourdough.provenance["ids.arxiv"] == "pdf-page-1"
 
 
 def test_library_remembers_files_when_the_journal_is_lost(tree, paths, probes, library):
@@ -298,7 +298,7 @@ def test_flags_and_ids_from_the_file_name_are_recorded(root, paths, probes, libr
     probes.override["2501.01234v2.pdf"] = flagged
     run(paths, root)
     (entry,) = library()
-    assert entry.ids.arxiv == "2501.01234" and entry.provenance["arxiv"] == "file-name"
+    assert entry.ids.arxiv == "2501.01234" and entry.provenance["ids.arxiv"] == "file-name"
     assert entry.provenance["flags"] == "line-numbers,tiny-text"
     assert entry.files[0].arxiv_version == "v2"
 

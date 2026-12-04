@@ -31,7 +31,7 @@ import time
 from pathlib import Path
 
 from .errors import BSError
-from .fsutil import append_jsonl, read_text, write_text_atomic
+from .fsutil import append_jsonl, create_exclusive, read_text, remove, write_text_atomic
 from .model import now_iso
 
 RUN_EVENTS = ("begin", "end")
@@ -293,23 +293,16 @@ class RunLock:
         return pid == os.getpid() or not _pid_alive(pid)
 
     def acquire(self) -> "RunLock":
-        self.file.parent.mkdir(parents=True, exist_ok=True)
         for _ in range(3):
-            try:
-                # An exclusive create is the lock itself, so it cannot go through fsutil's replace.
-                fd = os.open(str(self.file), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            except FileExistsError:
-                if self._stale():
-                    try:
-                        os.unlink(self.file)
-                    except OSError:
-                        pass
-                    continue
+            if create_exclusive(self.file, json.dumps({"pid": os.getpid(), "at": now_iso()}) + "\n"):
+                self.held = True
+                return self
+            if not self._stale():
                 break
-            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
-                fh.write(json.dumps({"pid": os.getpid(), "at": now_iso()}) + "\n")
-            self.held = True
-            return self
+            try:
+                remove(self.file)             # left by a run that was killed
+            except OSError:
+                pass
         raise BSError("Another ingest is already working on this data folder.",
                       "Wait for it to finish, then run the command again.", code="BUSY")
 
@@ -317,7 +310,7 @@ class RunLock:
         if self.held:
             self.held = False
             try:
-                os.unlink(self.file)
+                remove(self.file)
             except OSError:
                 pass
 

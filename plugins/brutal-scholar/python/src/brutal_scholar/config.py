@@ -30,6 +30,8 @@ class Config:
     offline: bool = False                                # never contact a source
     lead_archive_days: int = 90
     openalex_daily_searches: int = 80                    # stay under the anonymous budget
+    embed_threads: int | None = None                     # threads for the embedding model; None: all cores.
+                                                         # BRUTAL_SCHOLAR_EMBED_THREADS and --threads win over it
 
     def to_dict(self) -> dict:
         return asdict(self)

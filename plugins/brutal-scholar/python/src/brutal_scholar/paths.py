@@ -87,6 +87,8 @@ class DataPaths:
     @property
     def rules(self) -> Path: return self.state / "rules.json"            # learned from quarantine answers
     @property
+    def ingest_lock(self) -> Path: return self.state / "ingest.lock"     # one ingest at a time; holds the owner's PID
+    @property
     def logs(self) -> Path: return self.root / "logs"
     @property
     def outbound_log(self) -> Path: return self.logs / "outbound.jsonl"  # every request that left
@@ -102,6 +104,10 @@ class DataPaths:
     def http_cache(self) -> Path: return self.cache / "http"
     @property
     def http_state(self) -> Path: return self.cache / "http-state.json"  # cross-process pacing and budgets
+    @property
+    def library_map(self) -> Path: return self.cache / "library-map.jsonl"   # entry id -> slug (store.py)
+    @property
+    def entries_cache(self) -> Path: return self.cache / "entries.jsonl"     # parsed entries for a full pass (store.py)
 
     def entry_dir(self, slug: str) -> Path:
         return self.library / slug

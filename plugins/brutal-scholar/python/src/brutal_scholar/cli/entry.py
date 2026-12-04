@@ -8,7 +8,8 @@
     entry set <ref> note <text>                                (appended under today's date)
 
 Everything printed comes from Entry.view() or Entry.summary(), never from the raw
-front matter (see safety.py).
+front matter (see safety.py). Those two clean every field they return, so nothing
+is stripped again here.
 """
 import re
 
@@ -47,36 +48,6 @@ def register(sub, common):
     st.add_argument("value", nargs="+", help="the new value; for project, +name adds and -name removes")
 
 
-def _visible(text, limit=1000):
-    """A path or name without control and invisible characters (a file name can carry them too).
-
-    Unlike safety.clean, spaces are left as they are: a path must still open the file.
-    """
-    import unicodedata
-    return "".join(ch for ch in str(text) if unicodedata.category(ch)[0] != "C")[:limit]
-
-
-def _safe(shown):
-    """Entry.view() and Entry.summary() clean the document text; this covers the fields they pass through."""
-    for key in ("projects", "ideas"):
-        if isinstance(shown.get(key), list):
-            shown[key] = [_visible(x, 120) for x in shown[key]]
-    for f in shown["files"] if isinstance(shown.get("files"), list) else []:
-        f["path"] = _visible(f.get("path", ""))
-        for key in ("sha1", "arxiv_version", "origin"):
-            if f.get(key) is not None:
-                f[key] = _visible(f[key], 80)
-    if isinstance(shown.get("oa"), dict):
-        shown["oa"] = {k: (_visible(v, 300) if isinstance(v, str) else v) for k, v in shown["oa"].items()}
-    for key in ("id", "slug", "kind", "status", "title_source", "resolve_state", "created", "updated"):
-        if isinstance(shown.get(key), str):
-            shown[key] = _visible(shown[key], 120)
-    if isinstance(shown.get("ids"), dict):
-        shown["ids"] = {k: ([_visible(x, 200) for x in v] if isinstance(v, list) else _visible(v, 200))
-                        for k, v in shown["ids"].items()}
-    return shown
-
-
 def run(args, ctx):
     from ..errors import UsageError
     from ..model import KINDS, READING_STATUSES
@@ -91,7 +62,7 @@ def run(args, ctx):
         return entry
 
     if args.action == "show":
-        return _safe(resolved(args.ref).view())
+        return resolved(args.ref).view()
 
     if args.action == "list":
         kind = (args.kind or "").strip().lower() or None
@@ -109,8 +80,8 @@ def run(args, ctx):
                     and (not project or project in {p.casefold() for p in e.projects})]
         page = matching[args.offset: args.offset + args.limit]
         return {"total": len(matching), "offset": args.offset, "limit": args.limit,
-                "entries": [_safe(e.summary()) for e in page]}
+                "entries": [e.summary() for e in page]}
 
     # set
     resolved(args.ref)
-    return _safe(store.set_field(args.ref, args.field, " ".join(args.value)).view())
+    return store.set_field(args.ref, args.field, " ".join(args.value)).view()

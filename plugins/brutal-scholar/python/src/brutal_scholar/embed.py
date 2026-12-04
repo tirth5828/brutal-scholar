@@ -144,13 +144,19 @@ def current_fingerprint() -> str:
     return FakeEmbedder.fingerprint if _use_fake() else fastembed_fingerprint()
 
 
-def threads_setting(explicit: int | None = None) -> int | None:
-    """Threads for one onnxruntime session: the argument, else BRUTAL_SCHOLAR_EMBED_THREADS, else unset."""
+def threads_setting(explicit: int | None = None, configured: int | None = None) -> int | None:
+    """Threads for one onnxruntime session: the argument, else BRUTAL_SCHOLAR_EMBED_THREADS,
+    else the data folder's `embed_threads` setting (`configured`), else unset."""
     if explicit:
         return max(1, int(explicit))
     raw = os.environ.get(THREADS_ENV, "").strip()
     if raw.isdigit() and int(raw) > 0:
         return int(raw)
+    try:
+        if configured and int(configured) > 0:
+            return int(configured)
+    except (TypeError, ValueError):
+        pass
     return None
 
 
@@ -171,13 +177,13 @@ def model_status() -> dict:
 class FastEmbedder:
     """bge-small-en-v1.5 through fastembed. Loads from disk only; never downloads."""
 
-    def __init__(self, threads: int | None = None):
+    def __init__(self, threads: int | None = None, configured_threads: int | None = None):
         if not model_present():
             raise BSError(f"The embedding model {EMBED_MODEL} is not on this machine.",
                           f"Run `brutal-scholar models pull` (about {MODEL_SIZE_MB} MB, once).", code="MODEL_MISSING")
         # The files are here, so nothing may be fetched. Set before the hub client is imported.
         os.environ["HF_HUB_OFFLINE"] = "1"
-        self.threads = threads_setting(threads)
+        self.threads = threads_setting(threads, configured_threads)
         try:
             from fastembed import TextEmbedding
             self._m = TextEmbedding(EMBED_MODEL, cache_dir=str(fastembed_cache()), threads=self.threads,
@@ -199,10 +205,11 @@ class FastEmbedder:
         return self._embed([EMBED_QUERY_PREFIX + t for t in texts])
 
 
-def get_embedder(threads: int | None = None) -> Embedder:
+def get_embedder(threads: int | None = None, configured_threads: int | None = None) -> Embedder:
+    """`configured_threads` is the data folder's `embed_threads` setting; the env var and `threads` win over it."""
     if _use_fake():
         return FakeEmbedder()
-    return FastEmbedder(threads=threads)
+    return FastEmbedder(threads=threads, configured_threads=configured_threads)
 
 
 # -- the one download ------------------------------------------------------------------------

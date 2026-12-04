@@ -30,7 +30,9 @@ ignored here:
       "skip_folders": ["C:/Users/me/Papers/old-scans", "slides"],
       "skip_name_patterns": ["*_poster.pdf", "homework*", "*/teaching/*.pdf"],
       "treat_as_paper": ["C:/Users/me/Papers/offer_curves.pdf", "3fa9c1d2b7e4..."],
-      "skip_producers": ["PowerPoint", "Canva"]
+      "treat_as_not_paper": ["C:/Users/me/Papers/handout.pdf", "9b1c0d7e55aa..."],
+      "skip_producers": ["PowerPoint", "Canva"],
+      "reconsider": ["C:/Users/me/Papers/cover_letter_generation.pdf"]
     }
 
 * skip_folders: an item with a slash, a backslash or a drive letter is a folder
@@ -48,15 +50,27 @@ ignored here:
   `name_verdict="paper"`, even when its name looks personal or matches a skip
   pattern. A sha1 match is known only after the probe: `effective_verdict`
   applies it. (A file inside a skipped folder is still not reached.)
+  Ingest (rules.py) reads two more shapes in this list, which the scanner
+  ignores: a folder path and a file-name glob. They settle files the scanner
+  was unsure about and nothing else.
+* treat_as_not_paper: files the researcher said are not papers, by path or sha1
+  like treat_as_paper. Applied by `effective_verdict` after treat_as_paper (a
+  file in both lists is a paper); a personal verdict is never changed by it.
 * skip_producers: text compared, without regard to case, with the PDF's
   Producer and Creator metadata; an item matches when it is contained in either
   (or, when it has `*` or `?`, when it matches as a glob). Applied by
   `effective_verdict`, because the producer is only known once the file is open.
+* reconsider: file paths the researcher took off the skip list. Their name no
+  longer marks them personal (`iter_candidates` yields them with no
+  name_verdict), so the file is opened and judged by its content.
+
+`rules.py` is the reader and writer of this file for ingest and agrees with this
+module on every key.
 
 Each list item is a string, or an object carrying the value under one of these
 keys, so a rule can record when and why it was made:
-skip_folders `path` | `name`; skip_name_patterns `pattern`; treat_as_paper
-`path` | `sha1`; skip_producers `producer`.
+skip_folders `path` | `name`; skip_name_patterns `pattern`; treat_as_paper and
+treat_as_not_paper `path` | `sha1`; skip_producers `producer`; reconsider `path`.
 """
 from __future__ import annotations
 
@@ -159,7 +173,11 @@ _CENSUS_LIST_MAX = 25                   # how many .bib files and LaTeX projects
 # The researcher's rules
 # ---------------------------------------------------------------------------
 RULES_SCHEMA = 1
-RULE_KEYS = ("skip_folders", "skip_name_patterns", "treat_as_paper", "skip_producers")
+RULE_KEYS = ("skip_folders", "skip_name_patterns", "treat_as_paper", "treat_as_not_paper", "skip_producers",
+             "reconsider")
+RULE_ITEM_FIELDS = {"skip_folders": ("path", "name"), "skip_name_patterns": ("pattern",),
+                    "treat_as_paper": ("path", "sha1"), "treat_as_not_paper": ("path", "sha1"),
+                    "skip_producers": ("producer",), "reconsider": ("path",)}
 _SHA1ISH = re.compile(r"^[0-9a-f]{12,40}$", re.I)
 _PATHISH = re.compile(r"[\\/]|^[A-Za-z]:|^~")
 
@@ -213,6 +231,9 @@ class Rules:
     path_patterns: list[str] = field(default_factory=list)
     accept_paths: set[str] = field(default_factory=set)
     accept_sha1: list[str] = field(default_factory=list)
+    reject_paths: set[str] = field(default_factory=set)
+    reject_sha1: list[str] = field(default_factory=list)
+    reconsider_paths: set[str] = field(default_factory=set)
     producers: list[str] = field(default_factory=list)
 
     @classmethod
@@ -235,6 +256,12 @@ class Rules:
                 r.accept_sha1.append(item.lower())
             else:
                 r.accept_paths.add(path_key(item))
+        for item in _rule_items(rules, "treat_as_not_paper", ("path", "sha1")):
+            if _SHA1ISH.match(item):
+                r.reject_sha1.append(item.lower())
+            else:
+                r.reject_paths.add(path_key(item))
+        r.reconsider_paths = {path_key(i) for i in _rule_items(rules, "reconsider", ("path",))}
         r.producers = [p for p in (_clean_producer(i) for i in _rule_items(rules, "skip_producers", ("producer",))) if p]
         return r
 
@@ -270,6 +297,19 @@ class Rules:
             s = sha1.lower()
             return any(s.startswith(a) for a in self.accept_sha1)
         return False
+
+    def rejects(self, *, path: str | None = None, sha1: str | None = None) -> bool:
+        """Did the researcher say this file is not a paper (treat_as_not_paper), by path or by content hash?"""
+        if path and self.reject_paths and path_key(path) in self.reject_paths:
+            return True
+        if sha1:
+            s = sha1.lower()
+            return any(s.startswith(a) for a in self.reject_sha1)
+        return False
+
+    def reconsiders(self, path: str) -> bool:
+        """Did the researcher take this file off the skip list (reconsider)?"""
+        return bool(self.reconsider_paths) and path_key(path) in self.reconsider_paths
 
     def producer_match(self, *texts: str | None) -> str | None:
         """The skip_producers item that matches one of the given metadata strings, or None."""
@@ -358,7 +398,8 @@ def iter_candidates(roots: list[Path], rules: dict | None = None) -> Iterator[Ca
 
     `name_verdict` is "personal" when the name looks personal and carries no
     arXiv or ACL ID (skip it without opening it), "paper" when the researcher
-    accepted that path in the rules (`treat_as_paper`), otherwise None.
+    accepted that path in the rules (`treat_as_paper`), otherwise None. A path
+    the researcher asked to look at again (`reconsider`) is never "personal".
     """
     compiled = Rules.of(rules)
     seen: set[str] = set()
@@ -396,7 +437,7 @@ def _candidate(path: str, name: str, rules: Rules, seen: set[str], explicit: boo
     acl = acl_from_name(name)
     if accepted:
         verdict = "paper"
-    elif not arx and not acl and looks_personal_name(name):
+    elif not arx and not acl and looks_personal_name(name) and key not in rules.reconsider_paths:
         verdict = "personal"
     else:
         verdict = None
@@ -527,7 +568,7 @@ def _census_pdf(entry: os.DirEntry, path: str, rules: Rules, counts: dict) -> No
         counts["arxiv_named"] += 1
     elif acl:
         counts["acl_named"] += 1
-    elif not accepted and looks_personal_name(name):
+    elif not accepted and looks_personal_name(name) and os.path.normcase(path) not in rules.reconsider_paths:
         counts["personal_named"] += 1
 
 
@@ -853,8 +894,10 @@ def effective_verdict(probe: Probe, rules: dict | None = None, candidate: Candid
     The probe's own verdict is the frozen paper rule and is left alone; this is
     what an ingest acts on. In order: an unreadable file stays unreadable; a file
     the researcher accepted (`treat_as_paper` by path or sha1, or a candidate
-    whose name_verdict is "paper") is a paper; a paper or unsure file made by a
-    producer the researcher skips is not a paper; otherwise the probe's verdict.
+    whose name_verdict is "paper") is a paper; a file the researcher rejected
+    (`treat_as_not_paper`) is not a paper, unless it reads as personal, which it
+    stays; a paper or unsure file made by a producer the researcher skips is not
+    a paper; otherwise the probe's verdict.
 
     When this says "paper" for a probe whose `pages` is None (it was accepted by
     sha1 after a not-paper or personal verdict), probe it again with a candidate
@@ -867,6 +910,8 @@ def effective_verdict(probe: Probe, rules: dict | None = None, candidate: Candid
     if (candidate is not None and candidate.name_verdict == "paper") or \
             compiled.accepts(path=probe.path, sha1=probe.sha1):
         return "paper", "the researcher accepted this file (treat_as_paper)"
+    if probe.verdict != "personal" and compiled.rejects(path=probe.path, sha1=probe.sha1):
+        return "not-paper", "the researcher said this file is not a paper (treat_as_not_paper)"
     if probe.verdict in ("paper", "unsure"):
         pat = compiled.producer_match(getattr(probe, "producer", ""), getattr(probe, "creator", ""))
         if pat:
