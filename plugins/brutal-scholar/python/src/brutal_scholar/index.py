@@ -19,8 +19,10 @@ API facts checked against lancedb 0.42.1 on 2026-12-04:
     to autoprojection logs a deprecation warning);
   * `table.create_index(column, config=FTS(...), replace=True)` builds the native
     full-text index (`create_fts_index` is deprecated). The index can be built on an
-    empty table, a row added afterwards is found without `optimize()`, and a search
-    with no index at all raises ValueError. Queries are plain words (OR), no syntax;
+    empty table and a row added afterwards is found without `optimize()`. With no
+    index at all, a search raises ValueError, but one that names `fts_columns` returns
+    no rows silently, so the index is checked for first. Queries are plain words (OR),
+    no syntax, no stemming as configured here;
   * `contains(col, 'x')` works in a filter, so no LIKE wildcards need escaping;
   * a table handle is a snapshot: rows another handle adds are not seen until the
     table is opened again, so every operation here opens the table afresh;
@@ -265,8 +267,8 @@ class Index:
         """The table at its latest version, or None when there is none (or it cannot be opened)."""
         if not self._lance_dir.exists():
             return None
+        db = self._connect()       # a missing or broken lancedb must surface as itself, not as "no index"
         try:
-            db = self._connect()
             return db.open_table(TABLE) if db.table_exists([TABLE]) else None
         except Exception:
             return None            # a broken cache is the same as no cache: sync rebuilds it
@@ -308,13 +310,21 @@ class Index:
         return db.create_table(TABLE, data=records or None, schema=self._schema(), mode=mode)
 
     def drop(self) -> None:
-        """Delete the index. The manifest goes first, so a half-removed folder is never searched."""
+        """Delete the index: the manifest and the table, nothing else under index/.
+
+        The manifest goes first, so a folder that could not be removed whole
+        (a file held open on Windows) is never searched; the next sync repairs it.
+        """
         self._db = None
         try:
             self.paths.index_manifest.unlink()
         except OSError:
             pass
-        shutil.rmtree(self.paths.index, ignore_errors=True)
+        shutil.rmtree(self._lance_dir, ignore_errors=True)
+        try:
+            self.paths.index.rmdir()          # only when nothing else lives there
+        except OSError:
+            pass
 
     def _text_for(self, entry: Entry) -> str | None:
         # The recipe was measured on pypdf text, so the front and intro rows use it when it exists.
@@ -427,12 +437,20 @@ class Index:
         wanted: set[str] = set()
         seen: set[str] = set()
         batch: list = []
-        batch_rows = written_rows = 0
+        batch_rows = written_rows = unreadable = 0
         for entry in self.store.iter_entries():
             if not entry.id or entry.id in seen:
                 continue                      # two folders claiming one id must not make duplicate rows
             seen.add(entry.id)
-            rows = index_rows(entry, self._text_for(entry))
+            try:
+                rows = index_rows(entry, self._text_for(entry))
+            except Exception as exc:          # one unreadable entry must not stop the library's sync
+                unreadable += 1
+                if unreadable <= 5:
+                    report.warnings.append(f"Entry {entry.id} could not be read ({type(exc).__name__}); "
+                                           "its rows in the index were left as they are.")
+                wanted.add(entry.id)
+                continue
             if not rows:
                 continue
             wanted.add(entry.id)
@@ -457,6 +475,8 @@ class Index:
             written_rows += batch_rows
             say(f"index: {report.added} entries written ({written_rows} rows)")
 
+        if unreadable > 5:
+            report.warnings.append(f"{unreadable - 5} more entries could not be read.")
         gone = [eid for eid in existing if eid not in wanted]
         report.removed = len(gone)
         if dry_run:
@@ -540,16 +560,14 @@ class Index:
         return self._rank([(1.0 - float(r["_distance"]), r) for r in raw], k, mode)
 
     def _keyword_hits(self, table, query: str, where: str | None, k: int) -> list[Hit]:
+        # Asked for by column, a table with no full-text index answers with no rows instead of an error.
+        if not self._has_fts(table):
+            raise IndexStale("The keyword index is missing.")
         fetch = max(200, 8 * k)
-        try:
-            q = table.search(query, query_type="fts", fts_columns="fts_text")
-            if where:
-                q = q.where(where)
-            raw = q.select([*_COLUMNS, "_score"]).limit(fetch).to_list()
-        except ValueError as exc:
-            if "INVERTED" in str(exc).upper() or "full text" in str(exc).lower():
-                raise IndexStale("The keyword index is missing.") from exc
-            raise
+        q = table.search(query, query_type="fts", fts_columns="fts_text")
+        if where:
+            q = q.where(where)
+        raw = q.select([*_COLUMNS, "_score"]).limit(fetch).to_list()
         return self._rank([(float(r["_score"]), r) for r in raw], k, "exact")
 
     def _live(self, ref: str) -> Entry:

@@ -2,7 +2,6 @@
 import json
 import shutil
 from collections import Counter
-from types import SimpleNamespace
 
 import pytest
 from idxkit import LONG, CountingEmbedder, words
@@ -306,6 +305,49 @@ def test_sync_succeeds_with_a_warning_when_the_keyword_index_cannot_be_refreshed
     assert idx.search("okapi forests", k=1)[0].entry_id == late.id
     # The old keyword index is still there, and rows it has not seen are scanned, so the new entry is found.
     assert idx.search("okapi", mode="exact")[0].entry_id == late.id
+
+
+def test_a_first_sync_without_a_keyword_index_still_serves_vector_search(lib, three, monkeypatch):
+    locked, real_refresh = [True], Index._refresh_fts
+
+    def boom(self, table):
+        if locked[0]:
+            raise OSError("locked")
+        return real_refresh(self, table)
+    monkeypatch.setattr(Index, "_refresh_fts", boom)
+    idx = lib.index()
+    report = idx.sync()
+    assert report.rows == 12 and any("keyword index" in w for w in report.warnings)
+    assert idx.status()["fresh"] and not idx.status()["keyword_index"]
+    assert idx.search("zebra herds", k=1)[0].entry_id == three.zebra.id
+    with pytest.raises(IndexStale, match="keyword index is missing"):
+        idx.search("zebra", mode="exact")
+    locked[0] = False
+    emb = CountingEmbedder()
+    again = lib.index(emb).sync()                              # nothing changed, but the missing index is built
+    assert (again.added, again.unchanged, again.warnings) == (0, 3, []) and emb.doc_calls == []
+    assert lib.index().search("zebra", mode="exact")[0].entry_id == three.zebra.id
+
+
+def test_an_unreadable_entry_keeps_its_rows_and_does_not_stop_the_sync(lib, three, monkeypatch):
+    lib.index().sync()
+    late = lib.add("Okapi Tracking", abstract="Okapi live in forests. " + LONG)
+    real = lib.store.text_for
+
+    class FlakyStore:
+        def __getattr__(self, name):
+            return getattr(lib.store, name)
+
+        def text_for(self, entry_id, parser):
+            if entry_id == three.quantum.id:
+                raise UnicodeDecodeError("utf-8", bytes([255]), 0, 1, "invalid start byte")
+            return real(entry_id, parser)
+    idx = Index(lib.paths, FlakyStore(), CountingEmbedder())
+    report = idx.sync()
+    assert (report.added, report.removed, report.unchanged, report.rows) == (1, 0, 2, 13)
+    assert len(report.warnings) == 1 and three.quantum.id in report.warnings[0]
+    assert idx.search("quantum qubits noise", k=1)[0].entry_id == three.quantum.id       # its old rows still serve
+    assert idx.search("okapi forests", k=1)[0].entry_id == late.id
 
 
 def test_a_second_open_handle_does_not_block_sync(lib, three):

@@ -245,7 +245,7 @@ def test_models_pull_refuses_when_the_hub_is_switched_off(cli, monkeypatch):
 
 # ------------------------------------------------------------------ the real model (not run by default)
 @pytest.mark.slow
-def test_the_real_model_loads_offline_and_ranks_the_right_paper(monkeypatch):
+def test_the_real_model_loads_offline_and_ranks_the_right_paper(monkeypatch, tmp_path):
     """Loads bge-small from ~/.brutal-scholar. The network guard stays on, so any fetch would fail the test."""
     monkeypatch.setenv("BRUTAL_SCHOLAR_HOME", str(Path.home() / ".brutal-scholar"))
     monkeypatch.delenv("BRUTAL_SCHOLAR_EMBEDDER", raising=False)
@@ -265,3 +265,23 @@ def test_the_real_model_loads_offline_and_ranks_the_right_paper(monkeypatch):
     assert scores[0].argmax() == 0 and scores[1].argmax() == 1
     # The query prefix matters: the same sentence embeds differently as a query and as a document.
     assert not np.allclose(emb.queries(["zebra migration"]), emb.docs(["zebra migration"]), atol=1e-3)
+
+    # The same model behind the real index: paraphrased questions find their papers, with no shared title word.
+    from brutal_scholar.index import Index
+    from brutal_scholar.model import Entry
+    from brutal_scholar.paths import DataPaths
+    from brutal_scholar.store import Store
+    from helpers.pdfgen import PAPERS
+    paths = DataPaths(tmp_path / "data").ensure()
+    store = Store(paths)
+    made = {name: store.create(Entry(title=p["title"], abstract=p["abstract"])) for name, p in PAPERS.items()}
+    index = Index(paths, store)                                # no embedder handed in: get_embedder() loads the model
+    report = index.sync()
+    assert report.rows == 3 and index.status()["manifest"]["embedder"] == fastembed_fingerprint()
+    for query, name in (("where do striped African equids travel when the rains come", "zebra"),
+                        ("making results from noisy qubits more accurate", "quantum"),
+                        ("which microbes live in the dough bakers keep feeding", "sourdough")):
+        hits = index.search(query, k=3)
+        assert hits[0].entry_id == made[name].id and 0.3 < hits[0].score <= 1.0
+    like = index.similar(made["zebra"].id)
+    assert made["zebra"].id not in [h.entry_id for h in like] and len(like) == 2
