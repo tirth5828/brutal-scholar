@@ -1,0 +1,22 @@
+{
+  "url": "https://api.openalex.org/works?search=Tracking%20Zebra%20Migration%20with%20Satellite%20Collars%20and%20Bakery%20Sourdough%20Starters&per_page=5&select=id,doi,title,publication_year,type,ids,authorships,primary_location,best_oa_location,locations,open_access,abstract_inverted_index,cited_by_count",
+  "final_url": "https://api.openalex.org/works?search=Tracking%20Zebra%20Migration%20with%20Satellite%20Collars%20and%20Bakery%20Sourdough%20Starters&per_page=5&select=id,doi,title,publication_year,type,ids,authorships,primary_location,best_oa_location,locations,open_access,abstract_inverted_index,cited_by_count",
+  "accept": "application/json",
+  "purpose": "openalex: title search",
+  "recorded_at": "2026-12-04T18:49:50+00:00",
+  "status": 200,
+  "error": "",
+  "headers": {
+    "Content-Type": "application/json",
+    "X-RateLimit-Cost-USD": "0.001",
+    "X-RateLimit-Credits-Used": "10",
+    "X-RateLimit-Limit": "1000",
+    "X-RateLimit-Limit-USD": "0.1",
+    "X-RateLimit-Onetime-Remaining": "0",
+    "X-RateLimit-Prepaid-Remaining-USD": "0",
+    "X-RateLimit-Remaining": "980",
+    "X-RateLimit-Remaining-USD": "0.098",
+    "X-RateLimit-Reset": "18610"
+  },
+  "body": "{\"meta\": {\"notice\": \"No API key, so this request shares one free daily budget ($0.10) with everyone on your network's IP address. Get a free key with its own $1/day at https://openalex.org/settings/api and add api_key=YOUR_KEY to your requests. An AI agent can get one for its user in one call: POST https://api.openalex.org/api-keys with {\\\"email\\\": \\\"<your user's email>\\\"}; we email them a link, and the key works once they click it. Docs for agents: https://help.openalex.org/llms.txt\", \"count\": 0, \"db_response_time_ms\": 87, \"page\": 1, \"per_page\": 5, \"groups_count\": null, \"x_query\": {\"oql\": \"get works with (Tracking Zebra Migration with Satellite Collars \\\"and\\\" Bakery Sourdough Starters) in the title, abstract, or full text\", \"x_new_oql\": \"get works with (Tracking Zebra Migration with Satellite Collars \\\"and\\\" Bakery Sourdough Starters) in the title, abstract, or full text\", \"oqo\": {\"get_rows\": \"works\", \"filter_rows\": [{\"column_id\": \"fulltext.search\", \"value\": \"Tracking Zebra Migration with Satellite Collars and Bakery Sourdough Starters\", \"operator\": \"has\"}]}, \"url\": \"/works?filter=fulltext.search:Tracking Zebra Migration with Satellite Collars and Bakery Sourdough Starters&per_page=5\", \"order\": \"best matches first\", \"order_default\": true}, \"cost_usd\": 0.001}, \"results\": [], \"group_by\": []}"
+}

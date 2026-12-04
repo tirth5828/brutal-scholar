@@ -1,24 +1,678 @@
 """The one way out to the network, and the one privacy gate. WORKSTREAM C owns this file.
 
-Phase 0 holds only the gate. Workstream C builds the transport: per-host pacing
-kept in a locked state file (so separate runs still respect arXiv's 1 request per
-3 seconds and the OpenAlex daily budget), retry with backoff, an on-disk cache,
-and one outbound-log line per request. It never reads the environment.
+`may_lookup` decides whether an item may be looked up online at all. `HttpTransport`
+is the only code that opens a connection. It is anonymous by construction:
+
+* it never reads the environment (no key, token, email or proxy variable);
+* it sends two headers it chose itself, User-Agent and Accept, and nothing else;
+* it refuses a URL that carries a credential, a `mailto` or a key parameter.
+
+It paces each host across processes through a locked state file (so five separate
+command runs in a row still keep arXiv to one request per 3.1 s), retries with
+backoff, honours Retry-After, caches answers on disk for a day, keeps the OpenAlex
+daily budget, and writes one line per real request to the outbound log.
+It never raises on a network failure: it returns a response with status 0.
+
+`ReplayTransport` serves recorded responses in tests. `RecordingTransport` wraps a
+transport and saves what came back; only tests/sources/record_fixtures.py uses it.
 """
 from __future__ import annotations
 
+import base64
+import hashlib
+import json
+import os
+import re
+import ssl
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from pathlib import Path
+
+from . import __version__
 from .config import Config
+from .contracts import USER_AGENT
+from .fsutil import append_jsonl, read_json, write_json_atomic
 from .model import Entry, Probe
+from .paths import DataPaths
+
+# --------------------------------------------------------------------------- the privacy gate
+
+
+def has_public_id(subject: Entry | Probe) -> bool:
+    """Does the item carry an identifier a public source issued (DOI, arXiv, ACL, OpenAlex, dblp)?"""
+    return not subject.ids.is_empty()
 
 
 def may_lookup(subject: Entry | Probe, config: Config) -> bool:
     """May this item's metadata be looked up online?
 
-    Never for a draft (unpublished work), an unsure or personal file, or when the
-    researcher has switched sources off. Every caller of a source asks here first.
+    Never for a draft (unpublished work), an unsure or personal file, a merged
+    entry, or when the researcher has switched sources off. Never for an own
+    paper whose kind is still unconfirmed and that has no public identifier: it
+    may be an unpublished draft, and its title must not leave the machine.
+    Every caller of a source asks here first.
     """
     if config.offline:
         return False
     if isinstance(subject, Probe):
         return subject.verdict == "paper"
-    return subject.kind != "draft" and not subject.merged_into
+    if subject.merged_into or subject.kind == "draft":
+        return False
+    if subject.kind == "own-paper" and not subject.kind_confirmed and not has_public_id(subject):
+        return False
+    return True
+
+
+def may_search_title(entry: Entry, config: Config, confirmed_by_id: bool = False) -> bool:
+    """May this entry's TITLE be sent to a source as a search query?
+
+    A title search tells the source what the work is called, so it is stricter
+    than an identifier lookup (which sends only an ID the source issued itself):
+
+    * never when `may_lookup` refuses (a draft, a merged entry, sources switched off);
+    * a reference or a lead: yes, it is somebody's published work;
+    * anything else (an own paper, confirmed or not): only when an identifier
+      lookup in this same resolve call has already confirmed a public record of
+      the work. Without that, the paper may be unpublished and its title stays here.
+
+    The resolver asks here before its title-match step; nothing else sends a title.
+    """
+    if not may_lookup(entry, config):
+        return False
+    if entry.kind in ("reference", "lead"):
+        return True
+    return bool(confirmed_by_id)
+
+
+# --------------------------------------------------------------------------- policy
+
+OPENALEX_HOST = "api.openalex.org"
+# Seconds between request starts, per host. arXiv: documented 1 per 3 s. Crossref: one list
+# query per 2 s answered every time, 1 per second drew a 429 (source-reachability.md, 2026-12-01).
+HOST_INTERVAL = {"export.arxiv.org": 3.1, "arxiv.org": 3.1, "api.crossref.org": 2.0, OPENALEX_HOST: 0.2}
+DEFAULT_INTERVAL = 1.0
+_BUCKET = {"export.arxiv.org": "arxiv.org"}      # arXiv's API and site share one pace
+
+RETRY_STATUSES = (429, 502, 503, 504)
+MAX_ATTEMPTS = 3
+RETRY_AFTER_MAX = 60.0
+TIMEOUT = 30.0
+MAX_BODY = 16_000_000
+CACHE_TTL = 24 * 3600.0                          # arXiv asks for at most one identical query a day
+CACHEABLE = (200, 404)
+CACHE_MAX_BODY = 8_000_000
+MAX_QUEUE = 300.0                                # a damaged state file can never park a request for longer
+
+# OpenAlex gives every IP $0.10 a day: a search costs $0.001, a filter $0.0001, an ID lookup nothing.
+OPENALEX_SEARCH_USD = 0.001
+OPENALEX_FILTER_USD = 0.0001
+OPENALEX_FLOOR_USD = 0.005                       # leave this much for whoever else shares the IP
+UNLIMITED = 10 ** 9
+
+# How long a host is left alone after it refused, in seconds.
+COOLOFF = {"rate_limited": 300.0, "blocked": 3600.0, "needs_auth_or_forbidden": 900.0,
+           "server_error": 120.0, "network_error": 60.0}
+
+BLOCK_MARKERS = ("anubis", "access denied", "verifying your browser", "just a moment", "cf-chl", "captcha",
+                 "are you a robot", "not a bot", "/challenge", "enable javascript", "proof-of-work")
+
+# A request is anonymous. A URL that names one of these is refused, never sent.
+_FORBIDDEN_PARAMS = {"api_key", "apikey", "api-key", "key", "token", "access_token", "auth", "password",
+                     "mailto", "email"}
+
+_KEPT_HEADER = ("rate", "limit", "retry", "cost", "budget", "quota", "content-type", "location")
+
+
+def _keep_header(name: str) -> bool:
+    n = name.lower()
+    return n not in ("set-cookie", "cookie", "authorization") and any(k in n for k in _KEPT_HEADER)
+
+
+def default_user_agent() -> str:
+    return USER_AGENT.format(version=__version__)
+
+
+def host_of(url: str) -> str:
+    return (urllib.parse.urlsplit(url).hostname or "").lower()
+
+
+def _bucket(host: str) -> str:
+    return _BUCKET.get(host, host)
+
+
+# --------------------------------------------------------------------------- the response
+
+
+@dataclass
+class HttpResponse:
+    """What came back. `status` 0 means nothing came back; `error` then says why,
+    as "<code>: <detail>" with code network, cooling-off, offline or refused."""
+    status: int = 0
+    headers: dict = field(default_factory=dict)
+    body: bytes = b""
+    url: str = ""
+    from_cache: bool = False
+    error: str = ""
+    accept: str = "application/json"
+    redirects: list = field(default_factory=list)
+
+    def header(self, name: str, default: str | None = None) -> str | None:
+        low = name.lower()
+        for k, v in self.headers.items():
+            if k.lower() == low:
+                return v
+        return default
+
+    def text(self) -> str:
+        return self.body.decode("utf-8", "replace")
+
+    def json(self):
+        """The body as JSON, or None when it is not JSON."""
+        try:
+            return json.loads(self.body.decode("utf-8"))
+        except Exception:
+            return None
+
+
+def classify(response, accept: str | None = None) -> tuple[str, str | None]:
+    """What kind of answer is this? Returns (outcome, reason).
+
+    Outcomes: ok, not_found, rate_limited, blocked (a bot check or block page:
+    HTML when an API answer was asked for, or a challenge marker),
+    needs_auth_or_forbidden, client_error, server_error, network_error,
+    cooling_off, offline, refused, unknown.
+    """
+    error = getattr(response, "error", "") or ""
+    status = response.status
+    if not status:
+        code = error.split(":", 1)[0]
+        return {"cooling-off": "cooling_off", "offline": "offline", "refused": "refused"}.get(code, "network_error"), \
+            error or None
+    accept = accept or getattr(response, "accept", None) or "application/json"
+    headers = response.headers or {}
+    ctype = next((v for k, v in headers.items() if k.lower() == "content-type"), "") or ""
+    text = (response.body or b"")[:20000].decode("utf-8", "replace").lower()
+    marker = next((m for m in BLOCK_MARKERS if m in text), None)
+    wants_api = "html" not in accept
+    html_back = "html" in ctype.lower()
+    if status == 429:
+        return "rate_limited", None
+    if wants_api and html_back and (marker or status in (200, 202, 403, 503)):
+        return "blocked", f"HTML instead of an API answer (marker: {marker})"
+    if any("challenge" in str(u) for _, u in (getattr(response, "redirects", None) or [])):
+        return "blocked", "redirected to a browser challenge"
+    if status in (401, 403):
+        return ("blocked", f"{status} with marker {marker}") if marker else ("needs_auth_or_forbidden", None)
+    if status == 404:
+        return "not_found", None
+    if 400 <= status < 500:
+        return "client_error", None
+    if status >= 500:
+        return "server_error", None
+    if 200 <= status < 400:
+        return "ok", None
+    return "unknown", None
+
+
+def retry_after_seconds(response, now: float | None = None) -> float | None:
+    """The Retry-After header in seconds (a number or an HTTP date), or None."""
+    raw = None
+    for k, v in (response.headers or {}).items():
+        if k.lower() == "retry-after":
+            raw = str(v).strip()
+    if not raw:
+        return None
+    try:
+        return max(0.0, float(raw))
+    except ValueError:
+        pass
+    try:
+        when = parsedate_to_datetime(raw)
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=timezone.utc)
+        return max(0.0, when.timestamp() - (time.time() if now is None else now))
+    except Exception:
+        return None
+
+
+def refusal(url: str) -> str | None:
+    """Why this URL may not be sent, or None. Only anonymous http(s) requests leave."""
+    try:
+        parts = urllib.parse.urlsplit(url)
+    except ValueError:
+        return "not a URL"
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        return "only http and https URLs are sent"
+    if parts.username or parts.password:
+        return "the URL carries a login"
+    for name, _ in urllib.parse.parse_qsl(parts.query, keep_blank_values=True):
+        if name.lower() in _FORBIDDEN_PARAMS:
+            return f"the URL carries a {name!r} parameter; requests are anonymous"
+    return None
+
+
+# --------------------------------------------------------------------------- the state file
+
+
+class _Lock:
+    """A lock file made with O_EXCL: it works on Windows and across processes.
+
+    A lock older than `stale` seconds belongs to a process that died, and is broken.
+    """
+
+    def __init__(self, path: Path, stale: float = 30.0):
+        self.path = Path(str(path) + ".lock")
+        self.stale = stale
+
+    def __enter__(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        give_up = time.time() + self.stale + 5.0
+        while time.time() < give_up:
+            try:
+                os.close(os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+                return self
+            except FileExistsError:
+                try:
+                    if time.time() - self.path.stat().st_mtime > self.stale:
+                        os.unlink(self.path)
+                        continue
+                except OSError:
+                    pass
+            except PermissionError:      # Windows: the file is being deleted by its holder
+                pass
+            time.sleep(0.01)
+        return self                      # never hang a lookup on a lock nobody releases
+
+    def __exit__(self, *exc):
+        for attempt in range(5):
+            try:
+                os.unlink(self.path)
+                return
+            except FileNotFoundError:
+                return
+            except OSError:              # pragma: no cover - timing dependent on Windows
+                time.sleep(0.01 * (attempt + 1))
+
+
+def _load_state(path: Path) -> dict:
+    for attempt in range(3):
+        try:
+            state = read_json(path, default=None)
+            break
+        except ValueError:               # damaged: start again rather than fail a lookup
+            state = None
+            break
+        except OSError:                  # pragma: no cover - replaced under us on Windows
+            time.sleep(0.01 * (attempt + 1))
+            state = None
+    if not isinstance(state, dict):
+        state = {}
+    state.setdefault("schema", 1)
+    if not isinstance(state.get("hosts"), dict):
+        state["hosts"] = {}
+    return state
+
+
+def _utc_day(now: float) -> str:
+    return datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%d")
+
+
+def _float(value) -> float | None:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+# --------------------------------------------------------------------------- the transport
+
+
+class _Redirects(urllib.request.HTTPRedirectHandler):
+    def __init__(self):
+        super().__init__()
+        self.chain: list = []
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        self.chain.append([code, newurl])
+        if refusal(newurl):              # never follow a redirect to ftp:, file: or a URL with a login or key
+            return None
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+class HttpTransport:
+    """Implements contracts.Transport. See the module docstring.
+
+    `clock`, `sleep` and `opener` exist so tests run instantly and without a socket.
+    """
+
+    def __init__(self, paths: DataPaths, *, user_agent: str | None = None, config: Config | None = None,
+                 timeout: float = TIMEOUT, cache_ttl: float = CACHE_TTL, max_attempts: int = MAX_ATTEMPTS,
+                 clock=time.time, sleep=time.sleep, opener=None):
+        self.paths = paths
+        self.user_agent = user_agent or default_user_agent()
+        self.config = config or Config()
+        self.timeout = timeout
+        self.cache_ttl = cache_ttl
+        self.max_attempts = max(1, max_attempts)
+        self._clock = clock
+        self._sleep = sleep
+        self._redirects = _Redirects()
+        # ProxyHandler({}) means "no proxy": urllib then never looks at HTTP(S)_PROXY or the registry.
+        self._opener = opener or urllib.request.build_opener(
+            urllib.request.ProxyHandler({}),
+            urllib.request.HTTPSHandler(context=ssl.create_default_context()),
+            self._redirects)
+        self.requests = 0                # real requests this instance sent
+        self.cache_hits = 0
+
+    # -- the contract ----------------------------------------------------------
+    def get(self, url: str, *, accept: str = "application/json", purpose: str = "",
+            max_age: float | None = None) -> HttpResponse:
+        """GET `url`. `max_age` overrides the cache lifetime (0 forces a fresh request)."""
+        why = refusal(url)
+        if why:
+            return HttpResponse(url=url, accept=accept, error=f"refused: {why}")
+        cached = self._cache_get(url, accept, self.cache_ttl if max_age is None else max_age)
+        if cached is not None:
+            self.cache_hits += 1
+            return cached
+        if self.config.offline:
+            return HttpResponse(url=url, accept=accept, error="offline: sources are switched off")
+        host = host_of(url)
+        response = None
+        for attempt in range(1, self.max_attempts + 1):
+            wait = self._reserve(host)
+            if wait is None:
+                left, reason = self.cooloff(host)
+                return response or HttpResponse(url=url, accept=accept,
+                                                error=f"cooling-off: {host} {reason}, {int(left)} s left")
+            if wait > 0:
+                self._sleep(wait)
+            response = self._send(url, accept, purpose, attempt)
+            last = attempt == self.max_attempts
+            retry = self._after(host, url, response, attempt, last)
+            if response.status in CACHEABLE:
+                self._cache_put(url, response)
+            if not retry or last:
+                break
+        return response
+
+    def budget_left(self, host: str) -> int:
+        """How many more paid requests (OpenAlex searches) today's budget allows.
+
+        The smaller of the configured daily count and what the source last said
+        was left, less a floor. UNLIMITED for a host with no budget.
+        """
+        if host != OPENALEX_HOST:
+            return UNLIMITED
+        oa = self._openalex_today(_load_state(self.paths.http_state), self._clock())
+        left = float(self.config.openalex_daily_searches) - float(oa.get("units", 0.0))
+        remaining = _float(oa.get("remaining_usd"))
+        if remaining is not None:
+            left = min(left, (remaining - OPENALEX_FLOOR_USD) / OPENALEX_SEARCH_USD)
+        return max(0, int(round(left, 6)))
+
+    def cooloff(self, host: str) -> tuple[float, str]:
+        """(seconds left, reason) while a host that refused is being left alone; (0, "") otherwise."""
+        h = _load_state(self.paths.http_state)["hosts"].get(_bucket(host)) or {}
+        left = float(h.get("cooloff_until", 0.0)) - self._clock()
+        return (left, str(h.get("cooloff_reason", ""))) if left > 0 else (0.0, "")
+
+    def budget_report(self) -> dict:
+        """Today's OpenAlex numbers, for `doctor` and the resolve command."""
+        oa = self._openalex_today(_load_state(self.paths.http_state), self._clock())
+        return {"day": oa.get("day"), "requests": int(oa.get("requests", 0)),
+                "search_units_used": round(float(oa.get("units", 0.0)), 4),
+                "remaining_usd": _float(oa.get("remaining_usd")),
+                "searches_left": self.budget_left(OPENALEX_HOST),
+                "daily_cap": self.config.openalex_daily_searches}
+
+    # -- pacing ----------------------------------------------------------------
+    def _reserve(self, host: str) -> float | None:
+        """Book the host's next free slot. Returns the seconds to wait, or None while it cools off."""
+        bucket = _bucket(host)
+        interval = HOST_INTERVAL.get(host, HOST_INTERVAL.get(bucket, DEFAULT_INTERVAL))
+        with _Lock(self.paths.http_state):
+            state = _load_state(self.paths.http_state)
+            h = state["hosts"].setdefault(bucket, {})
+            now = self._clock()
+            if float(h.get("cooloff_until", 0.0)) > now:
+                return None
+            start = min(max(now, float(h.get("next", 0.0))), now + MAX_QUEUE)
+            h["next"] = start + interval
+            write_json_atomic(self.paths.http_state, state)
+        return start - now
+
+    def _after(self, host: str, url: str, response: HttpResponse, attempt: int, last: bool) -> bool:
+        """Record what the answer means for later requests. Returns True when a retry is due."""
+        outcome, reason = classify(response)
+        retryable = response.status in RETRY_STATUSES or outcome == "network_error"
+        if outcome == "blocked":
+            retryable = False
+        is_openalex = host == OPENALEX_HOST
+        # One plain 500 is about that request; only a refusal or a failed retry rests the whole host.
+        rests = outcome in COOLOFF and not (outcome == "server_error" and not retryable)
+        if not (retryable or is_openalex or rests):
+            return False
+        bucket = _bucket(host)
+        interval = HOST_INTERVAL.get(host, HOST_INTERVAL.get(bucket, DEFAULT_INTERVAL))
+        with _Lock(self.paths.http_state):
+            state = _load_state(self.paths.http_state)
+            h = state["hosts"].setdefault(bucket, {})
+            now = self._clock()
+            spent = False
+            if is_openalex:
+                spent = self._count_openalex(state, url, response, now)
+            asked = retry_after_seconds(response, now)
+            if spent and outcome == "rate_limited":
+                # The day's budget is gone: retrying cannot help before the reset.
+                retryable = False
+                reset = _float((state.get("openalex") or {}).get("reset_at")) or (now + 3600.0)
+                h["cooloff_until"] = min(max(reset, now + 60.0), now + 24 * 3600.0)
+                h["cooloff_reason"] = "budget spent"
+            elif retryable and not last:
+                delay = min(asked, RETRY_AFTER_MAX) if asked is not None else \
+                    min(RETRY_AFTER_MAX, max(2.0, interval) * (2 ** (attempt - 1)))
+                h["next"] = max(float(h.get("next", 0.0)), now + delay)
+            elif rests:
+                rest = COOLOFF[outcome]
+                if outcome == "rate_limited" and asked is not None:
+                    rest = min(max(rest, asked), 3600.0)
+                h["cooloff_until"] = now + rest
+                h["cooloff_reason"] = outcome.replace("_", " ")
+            write_json_atomic(self.paths.http_state, state)
+        return retryable
+
+    # -- the OpenAlex budget ---------------------------------------------------
+    @staticmethod
+    def _openalex_today(state: dict, now: float) -> dict:
+        oa = state.get("openalex")
+        today = _utc_day(now)
+        if not isinstance(oa, dict) or oa.get("day") != today:
+            oa = {"day": today, "units": 0.0, "requests": 0}
+        return oa
+
+    def _count_openalex(self, state: dict, url: str, response: HttpResponse, now: float) -> bool:
+        """Add this request to today's count. Returns True when the source says the budget is spent."""
+        oa = self._openalex_today(state, now)
+        state["openalex"] = oa
+        oa["requests"] = int(oa.get("requests", 0)) + 1
+        cost = _float(response.header("X-RateLimit-Cost-USD"))
+        if cost is None and response.status == 200:
+            query = urllib.parse.urlsplit(url).query
+            names = {k for k, _ in urllib.parse.parse_qsl(query)}
+            cost = OPENALEX_SEARCH_USD if "search" in names else OPENALEX_FILTER_USD if "filter" in names else 0.0
+        oa["units"] = round(float(oa.get("units", 0.0)) + (cost or 0.0) / OPENALEX_SEARCH_USD, 6)
+        remaining = _float(response.header("X-RateLimit-Remaining-USD"))
+        if remaining is not None:
+            oa["remaining_usd"] = remaining
+        reset = _float(response.header("X-RateLimit-Reset"))
+        if reset is not None:
+            oa["reset_at"] = now + reset
+        return remaining is not None and remaining < OPENALEX_SEARCH_USD
+
+    # -- the request itself ----------------------------------------------------
+    def _send(self, url: str, accept: str, purpose: str, attempt: int) -> HttpResponse:
+        request = urllib.request.Request(url, method="GET",
+                                         headers={"User-Agent": self.user_agent, "Accept": accept})
+        self._redirects.chain = []
+        status, headers, body, error, final = 0, {}, b"", "", url
+        started = time.perf_counter()
+        try:
+            with self._opener.open(request, timeout=self.timeout) as resp:
+                status = int(resp.status)
+                headers = dict(resp.headers.items())
+                final = resp.geturl() or url
+                body = resp.read(MAX_BODY)
+        except urllib.error.HTTPError as exc:
+            status = int(exc.code)
+            headers = dict(exc.headers.items()) if exc.headers else {}
+            final = exc.geturl() or url
+            try:
+                body = exc.read(MAX_BODY)
+            except Exception:
+                body = b""
+        except Exception as exc:         # DNS, refused, timeout, TLS: reported, never raised
+            status, error = 0, f"network: {type(exc).__name__}: {exc}"
+        self.requests += 1
+        response = HttpResponse(status=status, headers=headers, body=body, url=final, error=error,
+                                accept=accept, redirects=list(self._redirects.chain))
+        line = {"at": datetime.fromtimestamp(self._clock(), timezone.utc).replace(microsecond=0).isoformat(),
+                "host": host_of(url), "method": "GET", "url": url, "purpose": purpose, "status": status,
+                "bytes": len(body), "attempt": attempt, "ms": round((time.perf_counter() - started) * 1000)}
+        if error:
+            line["error"] = error
+        append_jsonl(self.paths.outbound_log, line)
+        return response
+
+    # -- the cache -------------------------------------------------------------
+    def _cache_file(self, url: str, accept: str) -> Path:
+        key = hashlib.sha256(f"{accept}\n{url}".encode("utf-8")).hexdigest()[:40]
+        return self.paths.http_cache / key[:2] / f"{key}.json"
+
+    def _cache_get(self, url: str, accept: str, ttl: float) -> HttpResponse | None:
+        if ttl <= 0:
+            return None
+        try:
+            rec = read_json(self._cache_file(url, accept), default=None)
+        except (ValueError, OSError):
+            return None
+        if not isinstance(rec, dict) or rec.get("url") != url:
+            return None
+        if self._clock() - float(rec.get("fetched_at", 0.0)) > ttl:
+            return None
+        try:
+            body = base64.b64decode(rec["body_b64"]) if "body_b64" in rec else str(rec.get("body", "")).encode("utf-8")
+        except Exception:
+            return None
+        return HttpResponse(status=int(rec.get("status", 0)), headers=dict(rec.get("headers") or {}), body=body,
+                            url=str(rec.get("final_url") or url), from_cache=True, accept=accept)
+
+    def _cache_put(self, url: str, response: HttpResponse) -> None:
+        if len(response.body) > CACHE_MAX_BODY:
+            return
+        rec = {"url": url, "final_url": response.url, "accept": response.accept, "status": response.status,
+               "fetched_at": self._clock(),
+               "headers": {k: v for k, v in response.headers.items() if _keep_header(k)}}
+        try:
+            rec["body"] = response.body.decode("utf-8")
+        except UnicodeDecodeError:
+            rec["body_b64"] = base64.b64encode(response.body).decode("ascii")
+        try:
+            write_json_atomic(self._cache_file(url, response.accept), rec)
+        except OSError:                  # a cache that cannot be written is only a slower run
+            pass
+
+
+# --------------------------------------------------------------------------- replay and recording
+
+
+class UnknownRequest(LookupError):
+    """ReplayTransport was asked for a URL nobody recorded."""
+
+
+def _fixture_name(url: str) -> str:
+    parts = urllib.parse.urlsplit(url)
+    host = (parts.hostname or "host").replace("api.", "").replace("export.", "").split(".")[0]
+    tail = urllib.parse.unquote(parts.path + ("?" + parts.query if parts.query else ""))
+    tail = re.sub(r"select=[^&]*&?", "", tail)
+    slug = re.sub(r"[^A-Za-z0-9]+", "-", tail).strip("-").lower()[:60].strip("-")
+    return f"{host}__{slug}__{hashlib.sha256(url.encode('utf-8')).hexdigest()[:8]}.json"
+
+
+def response_to_fixture(url: str, response, *, purpose: str = "", recorded_at: str = "") -> dict:
+    rec = {"url": url, "final_url": response.url, "accept": getattr(response, "accept", ""), "purpose": purpose,
+           "recorded_at": recorded_at, "status": response.status, "error": getattr(response, "error", ""),
+           "headers": {k: v for k, v in (response.headers or {}).items() if _keep_header(k)}}
+    try:
+        rec["body"] = response.body.decode("utf-8")
+    except UnicodeDecodeError:
+        rec["body_b64"] = base64.b64encode(response.body).decode("ascii")
+    return rec
+
+
+class ReplayTransport:
+    """Serves recorded responses (tests). An unknown URL raises UnknownRequest."""
+
+    def __init__(self, fixtures_dir: Path | str | None = None, *, budget: int = UNLIMITED):
+        self.responses: dict[str, dict] = {}
+        self.requests: list[dict] = []           # every get(), in order
+        self.budget = budget
+        if fixtures_dir is not None:
+            for f in sorted(Path(fixtures_dir).glob("*.json")):
+                rec = read_json(f, default=None)
+                if isinstance(rec, dict) and rec.get("url"):
+                    self.responses[rec["url"]] = rec
+
+    def add(self, url: str, *, status: int = 200, body: bytes | str = b"", headers: dict | None = None,
+            error: str = "") -> None:
+        text = body.decode("utf-8") if isinstance(body, bytes) else body
+        self.responses[url] = {"url": url, "status": status, "headers": headers or {}, "body": text, "error": error}
+
+    def get(self, url: str, *, accept: str = "application/json", purpose: str = "") -> HttpResponse:
+        self.requests.append({"url": url, "accept": accept, "purpose": purpose})
+        rec = self.responses.get(url)
+        if rec is None:
+            raise UnknownRequest(f"no recorded response for {url}")
+        body = base64.b64decode(rec["body_b64"]) if "body_b64" in rec else str(rec.get("body", "")).encode("utf-8")
+        return HttpResponse(status=int(rec.get("status", 0)), headers=dict(rec.get("headers") or {}), body=body,
+                            url=str(rec.get("final_url") or url), from_cache=False, error=str(rec.get("error") or ""),
+                            accept=accept)
+
+    def budget_left(self, host: str) -> int:
+        return self.budget if host == OPENALEX_HOST else UNLIMITED
+
+    def cooloff(self, host: str) -> tuple[float, str]:
+        return 0.0, ""
+
+
+class RecordingTransport:
+    """Passes requests to a real transport and saves each answer as a fixture file.
+
+    Used only by tests/sources/record_fixtures.py, by hand.
+    """
+
+    def __init__(self, inner, fixtures_dir: Path | str):
+        self.inner = inner
+        self.fixtures_dir = Path(fixtures_dir)
+        self.saved: list[Path] = []
+
+    def get(self, url: str, *, accept: str = "application/json", purpose: str = "") -> HttpResponse:
+        response = self.inner.get(url, accept=accept, purpose=purpose)
+        if not response.from_cache:
+            path = self.fixtures_dir / _fixture_name(url)
+            now = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+            write_json_atomic(path, response_to_fixture(url, response, purpose=purpose, recorded_at=now))
+            self.saved.append(path)
+        return response
+
+    def budget_left(self, host: str) -> int:
+        return self.inner.budget_left(host)
+
+    def cooloff(self, host: str) -> tuple[float, str]:
+        return self.inner.cooloff(host)

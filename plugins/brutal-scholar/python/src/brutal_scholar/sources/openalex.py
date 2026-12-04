@@ -1,0 +1,136 @@
+"""OpenAlex: a work by DOI or by OpenAlex ID, and title search. WORKSTREAM C owns this file.
+
+No key and no email are sent, so requests draw on the small daily budget every
+anonymous IP gets. ID and DOI lookups are free; a search costs $0.001. `search`
+asks the transport what is left first and answers `deferred` without a request
+when the day's searches are spent.
+"""
+from __future__ import annotations
+
+import re
+import urllib.parse
+
+from ..http import OPENALEX_HOST
+from ..model import Author, Ids, OpenAccess
+from . import OPENALEX, Lookup, Work, answer, budget_left, query_words, squash
+
+BASE = "https://api.openalex.org"
+# Only the fields that are read: a full work record is many times larger.
+SELECT = ("id,doi,title,publication_year,type,ids,authorships,primary_location,best_oa_location,locations,"
+          "open_access,abstract_inverted_index,cited_by_count")
+
+_WORK_ID = re.compile(r"(W\d+)$", re.I)
+_ARXIV_URL = re.compile(r"arxiv\.org/(?:abs|pdf)/([a-z-]+(?:\.[a-z]{2})?/\d{7}|\d{4}\.\d{4,5})", re.I)
+_ARXIV_DOI = re.compile(r"^10\.48550/arxiv\.(.+?)(?:v\d+)?$", re.I)
+_DOI_URL = re.compile(r"^https?://(?:dx\.)?doi\.org/", re.I)
+
+
+def _tail(url: str | None, prefix: str) -> str | None:
+    """"A5023888391" from "https://openalex.org/A5023888391"."""
+    if not url:
+        return None
+    return url.rsplit("/", 1)[-1] if prefix in url else url
+
+
+def abstract_from_index(index: dict | None) -> str | None:
+    """OpenAlex stores an abstract as word -> positions. Put the words back in order."""
+    if not isinstance(index, dict) or not index:
+        return None
+    placed: dict[int, str] = {}
+    for word, positions in index.items():
+        for p in positions or []:
+            if isinstance(p, int):
+                placed[p] = word
+    return squash(" ".join(placed[p] for p in sorted(placed))) or None
+
+
+def parse_work(w: dict) -> Work | None:
+    if not isinstance(w, dict) or not w.get("id"):
+        return None
+    doi = _DOI_URL.sub("", w.get("doi") or "").lower() or None
+    arxiv = None
+    if doi and _ARXIV_DOI.match(doi):
+        arxiv = _ARXIV_DOI.match(doi).group(1)
+    primary = w.get("primary_location") or {}
+    best = w.get("best_oa_location") or {}
+    for loc in [primary, best, *(w.get("locations") or [])]:
+        for key in ("landing_page_url", "pdf_url"):
+            m = _ARXIV_URL.search((loc or {}).get(key) or "")
+            if m and not arxiv:
+                arxiv = m.group(1).lower()
+    authors = []
+    for a in w.get("authorships") or []:
+        person = a.get("author") or {}
+        name = squash(person.get("display_name") or a.get("raw_author_name"))
+        if name:
+            authors.append(Author(name=name, orcid=_tail(person.get("orcid"), "orcid.org"),
+                                  openalex=_tail(person.get("id"), "openalex.org")))
+    open_access = w.get("open_access") or {}
+    oa = None
+    if best or open_access:
+        is_oa = open_access.get("is_oa")
+        if is_oa is None and best:
+            is_oa = bool(best.get("is_oa"))
+        oa = OpenAccess(is_oa=is_oa, license=best.get("license"),
+                        url=best.get("pdf_url") or best.get("landing_page_url") or open_access.get("oa_url"))
+    m = _WORK_ID.search(w.get("id") or "")
+    return Work(
+        source=OPENALEX, title=squash(w.get("title") or w.get("display_name")), authors=authors,
+        year=w.get("publication_year") if isinstance(w.get("publication_year"), int) else None,
+        venue=squash((primary.get("source") or {}).get("display_name")) or None,
+        abstract=abstract_from_index(w.get("abstract_inverted_index")),
+        ids=Ids(doi=doi, arxiv=arxiv, openalex=m.group(1).upper() if m else None), oa=oa,
+        extra={"cited_by_count": w.get("cited_by_count"), "type": w.get("type"),
+               "pdf_url": best.get("pdf_url"), "license": best.get("license")})
+
+
+class OpenAlexClient:
+    def __init__(self, transport):
+        self.transport = transport
+
+    def by_doi(self, doi: str) -> Lookup:
+        """Free. An arXiv DOI (10.48550/arXiv.<id>) works here too."""
+        doi = _DOI_URL.sub("", (doi or "").strip()).lower()
+        if not doi.startswith("10."):
+            return Lookup("error", reason="not a DOI", source=OPENALEX)
+        return self._one(f"{BASE}/works/doi:{urllib.parse.quote(doi, safe='/')}?select={SELECT}",
+                         "openalex: work by DOI")
+
+    def by_id(self, work_id: str) -> Lookup:
+        """Free. `work_id` is an OpenAlex work ID such as W2963403868."""
+        m = _WORK_ID.search((work_id or "").strip())
+        if not m:
+            return Lookup("error", reason="not an OpenAlex work ID", source=OPENALEX)
+        return self._one(f"{BASE}/works/{m.group(1).upper()}?select={SELECT}", "openalex: work by ID")
+
+    def _one(self, url: str, purpose: str) -> Lookup:
+        response = self.transport.get(url, accept="application/json", purpose=purpose)
+        bad = answer(response, OPENALEX)
+        if bad is not None:
+            return bad
+        work = parse_work(response.json())
+        if work is None:
+            return Lookup("deferred", reason="unexpected answer", source=OPENALEX)
+        return Lookup("ok", [work], source=OPENALEX, from_cache=response.from_cache)
+
+    def searches_left(self) -> int | None:
+        return budget_left(self.transport, OPENALEX_HOST)
+
+    def search(self, title: str, per_page: int = 5) -> Lookup:
+        """Works matching these words, best first. Costs budget: deferred when none is left."""
+        words = query_words(title)
+        if not words:
+            return Lookup("error", reason="empty title", source=OPENALEX)
+        left = self.searches_left()
+        if left is not None and left <= 0:
+            return Lookup("deferred", reason="budget spent for today", source=OPENALEX)
+        url = f"{BASE}/works?search={urllib.parse.quote(words, safe='')}&per_page={int(per_page)}&select={SELECT}"
+        response = self.transport.get(url, accept="application/json", purpose="openalex: title search")
+        bad = answer(response, OPENALEX)
+        if bad is not None:
+            return bad
+        data = response.json()
+        if not isinstance(data, dict) or not isinstance(data.get("results"), list):
+            return Lookup("deferred", reason="unexpected answer", source=OPENALEX)
+        works = [w for w in (parse_work(r) for r in data["results"]) if w is not None]
+        return Lookup("ok" if works else "not_found", works, source=OPENALEX, from_cache=response.from_cache)
