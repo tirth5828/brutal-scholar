@@ -20,8 +20,7 @@ def run(args, ctx):
     from ..store import Store
     store = Store(ctx.paths())
     if args.action == "show":
-        e = store.get(args.ref)
-        return {**e.to_front_matter(), "body": e.body}
+        return store.get(args.ref).view()
     if args.action == "list":
         items = [e.summary() for e in store.iter_entries() if not e.merged_into and (not args.kind or e.kind == args.kind)]
         return {"total": len(items), "entries": items[: args.limit]}

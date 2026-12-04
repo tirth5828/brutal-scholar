@@ -133,6 +133,28 @@ class Entry:
         kw["body"] = body
         return cls(**kw)
 
+    def view(self, body_limit: int = 4000) -> dict[str, Any]:
+        """The full entry for an agent: every document-derived field cleaned and capped.
+
+        RULE: anything the command prints for an agent comes from `summary()` or
+        `view()`, never from `to_front_matter()` (that one is for writing files).
+        """
+        from .safety import NAME_MAX, TITLE_MAX, clean
+        d = self.summary()
+        d.update({
+            "title_source": self.title_source, "kind_confirmed": self.kind_confirmed,
+            "abstract": clean(self.abstract, 2500) or None,
+            "oa": asdict(self.oa) if self.oa else None,
+            "ideas": list(self.ideas), "resolve_state": self.resolve_state,
+            "files": [{"path": f.path, "sha1": f.sha1, "pages": f.pages, "arxiv_version": f.arxiv_version,
+                       "origin": f.origin, "missing": f.missing, "read": f.read, "cited": f.cited}
+                      for f in self.files],
+            "provenance": {clean(k, 40): clean(v, NAME_MAX) for k, v in self.provenance.items()},
+            "created": self.created, "updated": self.updated,
+            "notes": clean(self.body, body_limit),
+        })
+        return d
+
     def summary(self) -> dict[str, Any]:
         """A compact view sized for an agent's context."""
         from .safety import NAME_MAX, TITLE_MAX, clean

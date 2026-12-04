@@ -2,8 +2,9 @@
 
 Titles, abstracts, notes and passages come from PDFs and web sources that anyone
 could have written, including text planted to steer an agent. Everything that
-leaves the command toward an agent goes through `clean()`, and every JSON payload
-carries CONTENT_NOTICE. Skills repeat the rule. The scanner flags invisible text.
+leaves the command toward an agent goes through `clean()` (use `Entry.summary()`
+or `Entry.view()`, never the raw front matter), and every JSON payload carries
+CONTENT_NOTICE. Skills repeat the rule. The scanner flags invisible text.
 """
 from __future__ import annotations
 
