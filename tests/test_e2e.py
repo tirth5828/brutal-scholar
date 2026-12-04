@@ -97,3 +97,13 @@ def test_document_text_reaches_the_agent_cleaned(cli, tmp_path, data_dir):
     assert len(out["data"]["abstract"]) <= 2500
     code, out = cli("entry", "list")
     assert "‮" not in str(out["data"])
+
+
+def test_unencodable_pdf_text_never_stops_a_write(tmp_path):
+    """Real PDFs yield lone surrogates through pypdf; found by the first run on a real corpus."""
+    from brutal_scholar.fsutil import append_jsonl, read_jsonl, read_text, write_text_atomic
+    bad = "before \ud83d after"
+    write_text_atomic(tmp_path / "a.md", bad)
+    assert read_text(tmp_path / "a.md").startswith("before ")
+    append_jsonl(tmp_path / "b.jsonl", {"text": bad})
+    assert read_jsonl(tmp_path / "b.jsonl")[0]["text"].startswith("before ")

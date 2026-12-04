@@ -21,7 +21,8 @@ def write_text_atomic(path: Path, text: str) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + f".tmp{os.getpid()}")
-    with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+    # PDF text can carry lone surrogates and other unencodable junk; never let that stop a write.
+    with open(tmp, "w", encoding="utf-8", errors="replace", newline="\n") as fh:
         fh.write(text)
     last = None
     for attempt in range(6):
@@ -52,7 +53,7 @@ def write_json_atomic(path: Path, obj) -> None:
 def append_jsonl(path: Path, obj) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "a", encoding="utf-8", newline="\n") as fh:
+    with open(path, "a", encoding="utf-8", errors="replace", newline="\n") as fh:
         fh.write(json.dumps(obj, ensure_ascii=False) + "\n")
 
 
