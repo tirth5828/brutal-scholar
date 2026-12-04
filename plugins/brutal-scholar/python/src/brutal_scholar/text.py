@@ -89,26 +89,98 @@ def _clean(t: str) -> str:
     return re.sub(r"\s+", " ", t).strip()
 
 
+# The frozen regexes read "\n\s*" and "\s*...\s*", which backtrack in cubic time over a long run
+# of whitespace (800 newlines: 0.2 s; 8,000: minutes). Page text is untrusted, so a text with such
+# a run is searched through a view in which every long run is shortened to the part the regexes
+# can tell apart, and the positions found are mapped back. The result is the same; a test compares
+# it with the bake-off's function on random texts. Real pages have no such run and are searched as is.
+_LONG_GAP = re.compile(r"\s{6,}")
+_GAP_LEAD = 41            # INTRO_END reads at most 40 characters of a heading before its closing newline
+
+
+class _View:
+    """`both` with its long whitespace runs shortened, and the way back from its indexes."""
+
+    def __init__(self, both: str) -> None:
+        pieces: list[str] = []
+        self._starts: list[int] = []                 # where each piece starts in the view
+        self._info: list[tuple] = []                 # (start in `both`, leading spaces kept, first newline in `both`)
+        pos = length = 0
+
+        def put(piece: str, info: tuple) -> None:
+            nonlocal length
+            self._starts.append(length)
+            self._info.append(info)
+            pieces.append(piece)
+            length += len(piece)
+
+        for g in _LONG_GAP.finditer(both):
+            run = g.group()
+            lead = len(run) - len(run.lstrip(" "))
+            put(both[pos:g.start()], (pos, None, None))
+            if lead == len(run):                     # spaces only
+                put(" " * min(lead, _GAP_LEAD + 1), (g.start(), lead, None))
+            else:
+                # Kept: the leading spaces (a heading may end in them), the first other character,
+                # and one character that says whether a newline follows. A match can only start at
+                # the run's first newline, and every "\s*" or "\s+" swallows whatever is left.
+                first, tail = run[lead], run[lead + 1:]
+                newline = lead if first == "\n" else (lead + 1 + tail.index("\n") if "\n" in tail else None)
+                put(" " * min(lead, _GAP_LEAD) + first + ("" if not tail else "\n" if "\n" in tail else " "),
+                    (g.start(), lead, None if newline is None else g.start() + newline))
+            pos = g.end()
+        put(both[pos:], (pos, None, None))
+        self.text = "".join(pieces)
+
+    def at(self, v: int) -> int:
+        """The index in `both` of index `v` of the view."""
+        k = bisect_right(self._starts, v) - 1
+        start, lead, newline = self._info[k]
+        off = v - self._starts[k]
+        if lead is None or off == 0:
+            return start + off
+        if newline is not None and self.text[v:v + 1] == "\n":
+            return newline
+        return start + min(off, lead)
+
+
 def extract_fields(text1: str, text2: str) -> tuple[str, str]:
-    """(abstract, intro) from the text of pages 1 and 2. Ported verbatim from the bake-off."""
+    """(abstract, intro) from the text of pages 1 and 2. The bake-off's function: same regexes, same caps."""
     both = text1 + "\n" + text2
+    if _LONG_GAP.search(both) is None:
+        view, at = both, (lambda v: v)
+    else:
+        squeezed = _View(both)
+        view, at = squeezed.text, squeezed.at
     abstract = ""
-    m = ABS_START.search(both)
+    m = ABS_START.search(view)
     if m:
-        rest = both[m.end():]
-        e = ABS_END.search(rest)
-        abstract = rest[: e.start()] if e and e.start() > 200 else rest[:2000]
+        rest = both[at(m.end()):]
+        e = ABS_END.search(view[m.end():])
+        end = at(m.end() + e.start()) - at(m.end()) if e else 0
+        abstract = rest[:end] if e and end > 200 else rest[:2000]
         abstract = _clean(abstract)[:ABSTRACT_MAX]
     intro = ""
-    m2 = INTRO_START.search(both, m.end() if m else 0)
+    m2 = INTRO_START.search(view, m.end() if m else 0)
     if m2:
-        rest = both[m2.end():]
-        e = INTRO_END.search(rest)
-        intro = _clean(rest[: e.start()] if e and e.start() > 500 else rest)[:INTRO_MAX]
+        rest = both[at(m2.end()):]
+        e = INTRO_END.search(view[m2.end():])
+        end = at(m2.end() + e.start()) - at(m2.end()) if e else 0
+        intro = _clean(rest[:end] if e and end > 500 else rest)[:INTRO_MAX]
     return abstract, intro
 
 
-_MD_HEADING = re.compile(r"^(#{1,6})[ \t]+(\S.*?)[ \t]*$", re.M)
+# No lazy wildcard before the anchor: "(\S.*?)[ \t]*$" backtracks in quadratic time on a long line.
+_MD_HEADING = re.compile(r"^(#{1,6})[ \t]+(\S[^\n]*)$", re.M)
+
+
+def _heading_title(m: re.Match) -> str:
+    """The heading's text without trailing spaces or a closing run of "#"."""
+    title = m.group(2).rstrip()
+    return title.rstrip("#").rstrip() or title
+
+
+
 _NUMBERING = re.compile(r"^(?:(\d{1,2})((?:\.\d{1,2})*)|([IVX]{1,5}))\.?(?:[ \t]+|$)")
 _INTRO_TITLE = re.compile(r"^(?:(?:\d{1,2}|[IVX]{1,5})\.?[ \t]+)?Introduction\b", re.I)
 _ABSTRACT_TITLE = re.compile(r"^Abstract\b[.:]?$", re.I)
@@ -117,8 +189,7 @@ _FIRST_NUMBERED = re.compile(r"^(?:1|I)\.?[ \t]+\S")
 
 def _md_headings(markdown: str) -> list[tuple[int, int, int, str]]:
     """(start, end, level, title) of every ATX heading."""
-    return [(m.start(), m.end(), len(m.group(1)), m.group(2).rstrip("#").rstrip() or m.group(2))
-            for m in _MD_HEADING.finditer(markdown)]
+    return [(m.start(), m.end(), len(m.group(1)), _heading_title(m)) for m in _MD_HEADING.finditer(markdown)]
 
 
 def _section_body(markdown: str, heads: list[tuple[int, int, int, str]], k: int, *, whole: bool) -> str:
@@ -137,7 +208,7 @@ def _section_body(markdown: str, heads: list[tuple[int, int, int, str]], k: int,
             continue
         stop = start
         break
-    body = _MD_HEADING.sub(lambda m: m.group(2), markdown[end:stop])
+    body = _MD_HEADING.sub(_heading_title, markdown[end:stop])
     return _clean(body)
 
 
@@ -406,56 +477,104 @@ class _Open:
             self.has_body = True
 
 
-def _sentences(text: str) -> list[tuple[int, str]]:
-    """(offset, sentence) pairs. A missed boundary only makes a longer sentence, so the rules lean cautious."""
-    dollars = [m.start() for m in re.finditer(r"(?<!\\)\$", text)]
-    out, start = [], 0
-    for m in _SENT_END.finditer(text):
+_DOLLAR = re.compile(r"(?<!\\)\$")
+_WORD_LOOKBACK = 40           # how far back the word before a full stop is read
+_SCAN_WINDOW = 20_000         # no single sentence scan covers more of a paragraph than this
+
+
+def _trim(text: str, start: int, end: int) -> int:
+    while end > start and text[end - 1].isspace():
+        end -= 1
+    return end
+
+
+def _sentences(text: str, lo: int, hi: int) -> list[tuple[int, int]]:
+    """(start, end) of the sentences in text[lo:hi]. A missed boundary only makes a longer sentence,
+    so the rules lean cautious. Linear: the word before a full stop is read back a bounded distance."""
+    dollars = [m.start() for m in _DOLLAR.finditer(text, lo, hi)]
+    out, start = [], lo
+    for m in _SENT_END.finditer(text, lo, hi):
         if text[m.start()] == ".":
-            word = re.search(r"([A-Za-z.]+)$", text[start:m.start()])
-            w = word.group(1).lower() if word else ""
+            j, floor = m.start(), max(start, m.start() - _WORD_LOOKBACK)
+            while j > floor and (text[j - 1] == "." or (text[j - 1].isascii() and text[j - 1].isalpha())):
+                j -= 1
+            w = text[j:m.start()].lower()
             if w in _ABBREVIATIONS or len(w) == 1 or "." in w:      # "et al.", an initial, "U.S."
                 continue
         if bisect_right(dollars, m.start()) % 2:          # inside inline math
             continue
-        out.append((start, text[start:m.end()].rstrip()))
+        out.append((start, _trim(text, start, m.end())))
         start = m.end()
-    if text[start:].strip():
-        out.append((start, text[start:].rstrip()))
+    end = _trim(text, start, hi)
+    if end > start:
+        out.append((start, end))
     return out
 
 
-def _hard_split(text: str, size: int) -> list[str]:
-    """Cut an over-long sentence into balanced pieces of at most `size` characters, at spaces."""
-    pieces, rest = [], text
-    while len(rest) > size:
-        target = math.ceil(len(rest) / math.ceil(len(rest) / size))
-        cut = rest.rfind(" ", 0, target + 1)
-        if cut <= 0 or cut < target // 2:
-            cut = target
-        pieces.append(rest[:cut].rstrip())
-        rest = rest[cut:].lstrip()
-    if rest:
-        pieces.append(rest)
-    return pieces
+def _sentence_spans(text: str) -> list[tuple[int, int]]:
+    """The sentences of a whole paragraph, found window by window so that no scan is unbounded.
+
+    A window ends at a space. Its last sentence may run on into the next window,
+    so it is scanned again from its start with what follows.
+    """
+    out: list[tuple[int, int]] = []
+    lo, n = 0, len(text)
+    while lo < n:
+        hi = n
+        if n - lo > _SCAN_WINDOW:
+            hi = text.rfind(" ", lo + 1, lo + _SCAN_WINDOW)
+            hi = hi if hi > lo else lo + _SCAN_WINDOW
+        spans = _sentences(text, lo, hi)
+        if hi < n and len(spans) > 1:
+            spans.pop()
+        if not spans:                                   # only spaces in the window
+            lo = hi
+            continue
+        out.extend(spans)
+        lo = spans[-1][1]
+        while lo < n and text[lo].isspace():
+            lo += 1
+    return out
+
+
+def _spans(text: str, size: int, lo: int, hi: int) -> list[tuple[int, int]]:
+    """text[lo:hi] as balanced (start, end) pieces of at most `size` characters, cut at spaces.
+    Works on indexes, so an over-long sentence is not copied once per piece."""
+    out = []
+    while hi - lo > size:
+        target = math.ceil((hi - lo) / math.ceil((hi - lo) / size))
+        cut = text.rfind(" ", lo, lo + target + 1)
+        if cut <= lo or cut - lo < target // 2:
+            cut = lo + target
+        out.append((lo, _trim(text, lo, cut)))
+        lo = cut
+        while lo < hi and text[lo].isspace():
+            lo += 1
+    if hi > lo:
+        out.append((lo, hi))
+    return out
 
 
 def _join_lines(lines: list[tuple[int | None, str]]) -> tuple[str, list[int], list[int | None]]:
     """One paragraph from wrapped lines (hyphenation undone), with the offset and page of each line."""
-    buf, starts, pages = "", [], []
+    parts: list[str] = []
+    length, starts, pages = 0, [], []
     for page, raw in lines:
         s = re.sub(r"\s+", " ", raw.replace("\N{SOFT HYPHEN}", "")).strip()
         if not s:
             continue
-        if buf:
-            if buf.endswith("-") and "a" <= s[0] <= "z":
-                buf = buf[:-1]
+        if parts:
+            if parts[-1].endswith("-") and "a" <= s[0] <= "z":
+                parts[-1] = parts[-1][:-1]              # only the last line is copied, not the paragraph
+                length -= 1
             else:
-                buf += " "
-        starts.append(len(buf))
+                parts.append(" ")
+                length += 1
+        starts.append(length)
         pages.append(page)
-        buf += s
-    return buf, starts, pages
+        parts.append(s)
+        length += len(s)
+    return "".join(parts), starts, pages
 
 
 def _running_key(line: str) -> str:
@@ -505,12 +624,9 @@ def _units(lines: list[tuple[int | None, str]], paged: bool, size: int) -> list[
         counter[0] += 1
         sep = "\n" if (para_is_list[0] and last_was_list[0]) else "\n\n"
         last_was_list[0] = para_is_list[0]
-        for offset, sentence in _sentences(text):
-            pos = offset
-            for piece in _hard_split(sentence, size):
-                pos = max(text.find(piece, pos), pos)
-                units.append(_Unit("s", piece, pages[max(bisect_right(starts, pos) - 1, 0)], sep, counter[0]))
-                pos += len(piece)
+        for start, end in _sentence_spans(text):
+            for a, b in _spans(text, size, start, end):          # an over-long sentence is cut at spaces
+                units.append(_Unit("s", text[a:b], pages[max(bisect_right(starts, a) - 1, 0)], sep, counter[0]))
                 sep = " "
         para_is_list[0] = False
 
@@ -565,7 +681,7 @@ def _units(lines: list[tuple[int | None, str]], paged: bool, size: int) -> list[
         title = None
         md = _MD_HEADING.match(s) if (prev_blank or not paged) else None
         if md:
-            title = md.group(2).rstrip("#").rstrip() or md.group(2)
+            title = _heading_title(md)
         elif paged:
             title = _plain_heading(s, state)
         if title:
@@ -585,6 +701,7 @@ def _units(lines: list[tuple[int | None, str]], paged: bool, size: int) -> list[
 
 _CAPTION = re.compile(r"^Table\s+\S{1,8}[:.]")
 _CAPTION_MAX = 600
+_CAPTION_UNITS = 12           # a caption is a short paragraph: never read a long one back to look for it
 
 
 def _attach_captions(units: list[_Unit]) -> list[_Unit]:
@@ -598,9 +715,9 @@ def _attach_captions(units: list[_Unit]) -> list[_Unit]:
             i += 1
             continue
         k = len(out)
-        while k > 0 and out[k - 1].kind == "s" and out[k - 1].para == out[-1].para:
+        while k > 0 and len(out) - k <= _CAPTION_UNITS and out[k - 1].kind == "s" and out[k - 1].para == out[-1].para:
             k -= 1
-        before = out[k:] if k < len(out) and out[-1].kind == "s" else []
+        before = out[k:] if 0 < len(out) - k <= _CAPTION_UNITS and out[-1].kind == "s" else []
         caption = " ".join(x.text for x in before)
         if before and _CAPTION.match(caption) and len(caption) <= _CAPTION_MAX:
             del out[k:]
@@ -608,9 +725,9 @@ def _attach_captions(units: list[_Unit]) -> list[_Unit]:
             i += 1
             continue
         j = i + 1
-        while j < n and units[j].kind == "s" and units[j].para == units[i + 1].para:
+        while j < n and j - i <= _CAPTION_UNITS + 1 and units[j].kind == "s" and units[j].para == units[i + 1].para:
             j += 1
-        caption = " ".join(x.text for x in units[i + 1:j])
+        caption = " ".join(x.text for x in units[i + 1:j]) if j - i <= _CAPTION_UNITS + 1 else ""
         if j > i + 1 and _CAPTION.match(caption) and len(caption) <= _CAPTION_MAX:
             out.append(_Unit("b", u.text + "\n\n" + caption, u.page))
             i = j
