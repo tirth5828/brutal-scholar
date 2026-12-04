@@ -1,0 +1,13 @@
+F. Sample, G. Example Journal of Applied Hydrology 61 (2023) 104–119
+Here we use long records from nine small, unregulated and
+glacier-free catchments to measure the relationship directly. The
+catchments span a range of soil depths and geology, which lets us
+ask where the dependence on melt timing is strongest. We address
+three questions. How much does August discharge change per week
+of shift in melt-out? Does summer precipitation compensate? And
+which catchment properties control the sensitivity?
+The paper is organised as follows. Section 2 describes the catchments
+and the data. Section 3 presents the statistical model, Section 4 the
+results, and Section 5 discusses what they imply for water
+management under continued warming.
+105
