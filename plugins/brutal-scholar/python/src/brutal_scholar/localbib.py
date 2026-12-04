@@ -16,6 +16,7 @@ from __future__ import annotations
 import gzip
 import re
 import unicodedata
+import zlib
 from pathlib import Path
 
 from .identity import normalise_doi, normalise_ids
@@ -55,7 +56,7 @@ _LETTERS = {"ss": "\u00df", "o": "\u00f8", "O": "\u00d8", "l": "\u0142", "L": "\
 _ACCENT_SYMBOL = re.compile(r"""\\(['`^"~=.])\s*\{?\s*\\?([A-Za-z])\s*\}?""")
 _ACCENT_LETTER = re.compile(r"\\([uvHckrdb])(?:\s*\{\s*\\?([A-Za-z])\s*\}|\s+\\?([A-Za-z]))")
 _LETTER_COMMAND = re.compile(r"\\(ss|ae|AE|oe|OE|aa|AA|o|O|l|L|i|j)(?![A-Za-z])\s*")
-_COMMAND = re.compile(r"\\([A-Za-z]+)\s*")
+_COMMAND = re.compile(r"\\([A-Za-z]+)(\s*)")
 _FORMAT = {"emph", "textit", "textbf", "textsc", "texttt", "textrm", "textsf", "text", "mbox", "mathrm",
            "mathbf", "mathit", "mathcal", "mathbb", "uppercase", "lowercase", "it", "bf", "em", "sc", "rm", "tt"}
 
@@ -76,7 +77,7 @@ def clean_tex(s: str | None) -> str:
         for esc in "&%_$#":
             s = s.replace("\\" + esc, esc)
         s = s.replace("\\{", "").replace("\\}", "").replace("\\\\", " ").replace("\\ ", " ").replace("\\,", " ")
-        s = _COMMAND.sub(lambda m: "" if m.group(1) in _FORMAT else m.group(1) + " ", s)
+        s = _COMMAND.sub(lambda m: "" if m.group(1) in _FORMAT else m.group(1) + (" " if m.group(2) else ""), s)
         s = s.replace("\\", "")
     s = re.sub(r"[{}]", "", s)
     s = s.replace("~", " ").replace("---", "-").replace("--", "-").replace("$", "")
@@ -371,7 +372,7 @@ def _index_for(bib: str) -> _Index | None:
     if key not in _PARSED:
         try:
             _PARSED[key] = build_index(p)
-        except (OSError, EOFError, gzip.BadGzipFile):   # unreadable or cut short: as if it were not there
+        except (OSError, EOFError, zlib.error):         # unreadable, damaged or cut short: as if it were not there
             _PARSED[key] = _Index()
     return _PARSED[key]
 

@@ -87,6 +87,36 @@ class CountingTransport:
         return UNLIMITED if self.budget is None else self.budget
 
 
+class NothingThereTransport:
+    """A counting transport whose sources answer, and have nothing: arXiv an empty feed, the others 404.
+
+    `searches` are the calls that carried a title (OpenAlex `search=`, arXiv `search_query=`,
+    Crossref `query.bibliographic=`); `lookups` are the calls that carried only an identifier.
+    """
+
+    EMPTY_FEED = b"<?xml version='1.0' encoding='UTF-8'?><feed xmlns=\"http://www.w3.org/2005/Atom\"></feed>"
+
+    def __init__(self):
+        self.calls: list[str] = []
+
+    def get(self, url, *, accept="application/json", purpose=""):
+        from brutal_scholar.http import HttpResponse
+        self.calls.append(url)
+        if "arxiv.org" in url:
+            return HttpResponse(status=200, headers={"Content-Type": "application/atom+xml"}, body=self.EMPTY_FEED,
+                                url=url, accept=accept)
+        return HttpResponse(status=404, headers={"Content-Type": "application/json"}, body=b"{}", url=url,
+                            accept=accept)
+
+    @property
+    def searches(self) -> list[str]:
+        return [u for u in self.calls if "search=" in u or "search_query=" in u or "query." in u]
+
+    @property
+    def lookups(self) -> list[str]:
+        return [u for u in self.calls if u not in self.searches]
+
+
 class GuardedEnviron(dict):
     """os.environ, but it remembers every look at a watched name and every walk over all names."""
 

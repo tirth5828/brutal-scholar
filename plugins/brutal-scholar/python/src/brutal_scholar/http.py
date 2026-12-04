@@ -68,6 +68,27 @@ def may_lookup(subject: Entry | Probe, config: Config) -> bool:
     return True
 
 
+def may_search_title(entry: Entry, config: Config, confirmed_by_id: bool = False) -> bool:
+    """May this entry's TITLE be sent to a source as a search query?
+
+    A title search tells the source what the work is called, so it is stricter
+    than an identifier lookup (which sends only an ID the source issued itself):
+
+    * never when `may_lookup` refuses (a draft, a merged entry, sources switched off);
+    * a reference or a lead: yes, it is somebody's published work;
+    * anything else (an own paper, confirmed or not): only when an identifier
+      lookup in this same resolve call has already confirmed a public record of
+      the work. Without that, the paper may be unpublished and its title stays here.
+
+    The resolver asks here before its title-match step; nothing else sends a title.
+    """
+    if not may_lookup(entry, config):
+        return False
+    if entry.kind in ("reference", "lead"):
+        return True
+    return bool(confirmed_by_id)
+
+
 # --------------------------------------------------------------------------- policy
 
 OPENALEX_HOST = "api.openalex.org"
@@ -318,6 +339,8 @@ class _Redirects(urllib.request.HTTPRedirectHandler):
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         self.chain.append([code, newurl])
+        if refusal(newurl):              # never follow a redirect to ftp:, file: or a URL with a login or key
+            return None
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 

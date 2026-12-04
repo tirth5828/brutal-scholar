@@ -123,9 +123,8 @@ def test_openalex_work_by_doi(sources, replay):
     assert lookup.ok and w.source == "openalex" and w.title == BERT
     assert w.year == 2019 and "North American Chapter" in w.venue
     assert w.ids.doi == "10.18653/v1/n19-1423" and w.ids.openalex == "W2963341956"
-    assert [a.name for a in w.authors] == ["Jacob Devlin", "Ming‐Wei Chang", "Kenton Lee", "Kristina Toutanova"] \
-        or [a.name for a in w.authors][0] == "Jacob Devlin"
-    assert w.authors[0].openalex == "A5057457287"
+    assert len(w.authors) == 4 and w.authors[0].name == "Jacob Devlin" and w.authors[3].name == "Kristina Toutanova"
+    assert w.authors[0].openalex == "A5057457287" and w.authors[0].orcid is None
     assert w.oa.is_oa is True and w.oa.license == "cc-by" and w.oa.url == "https://doi.org/10.18653/v1/n19-1423"
     assert w.abstract.startswith("We introduce a new language representation model called BERT")
     assert w.extra["cited_by_count"] > 90000

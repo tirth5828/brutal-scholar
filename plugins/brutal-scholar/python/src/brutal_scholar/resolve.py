@@ -11,13 +11,16 @@ The chain, stopping as soon as a source confirms the work:
 Step 4 accepts a record only when the normalised titles are at least 92 alike
 (rapidfuzz ratio) and, when both sides have authors, a family name is shared.
 
-Every source call sits behind `http.may_lookup`. The resolver never raises on a
-network problem; it reports a state:
+Every source call sits behind `http.may_lookup`, and step 4 also behind
+`http.may_search_title`: a title is sent only for a reference or a lead (an own
+paper's title never is, since no identifier confirmed it as public by then).
+The resolver never raises on a network problem; it reports a state:
 
   resolved   a source confirmed the work
   deferred   not asked or not answered for now: offline, budget spent, rate limited,
              network down, a block page. `resolve --pending` tries again later
-  skipped    the privacy gate refused (a draft, an unconfirmed own paper with no public ID)
+  skipped    the privacy gate refused (a draft, an unconfirmed own paper with no public ID,
+             or an own paper whose identifiers no source knew, so only its title was left)
   failed     the sources answered and none of them has it
   local      only the local BibTeX file was read
 
@@ -31,10 +34,10 @@ from dataclasses import replace
 from typing import Sequence
 
 from .config import Config
-from .http import HttpTransport, may_lookup
+from .http import HttpTransport, may_lookup, may_search_title
 from .identity import normalise_ids
 from .localbib import LocalBib
-from .model import Author, Entry, Ids, OpenAccess, Resolved
+from .model import Author, Entry, Ids, OpenAccess, Probe, Resolved
 from .paths import DataPaths
 from .sources import ARXIV, CROSSREF, OPENALEX, Lookup, Sources, Work
 
@@ -350,10 +353,15 @@ def resolve(entry: Entry, *, sources: Sources | None = None, config: Config, off
         waiting[:] = held
 
     # 4. Title match, only when no identifier led anywhere and nothing is merely waiting.
+    #    A title search sends the title itself, so it has its own gate (http.may_search_title):
+    #    a reference or a lead, or a work an identifier lookup above has confirmed as public.
+    title_refused = False
     if not fold.online and not waiting:
         title = (base.title if base and base.title else entry.title) or ""
         authors = (base.authors if base and base.authors else entry.authors) or []
-        if len(norm_title(title)) < 8:
+        if not may_search_title(entry, config, confirmed_by_id=fold.online):
+            title_refused = True
+        elif len(norm_title(title)) < 8:
             notes.append("no title to search with")
         else:
             for search, name in ((sources.openalex.search, OPENALEX), (sources.arxiv.search_title, ARXIV)):
@@ -382,7 +390,27 @@ def resolve(entry: Entry, *, sources: Sources | None = None, config: Config, off
         return shown
     if waiting:
         return fold.build("deferred", "; ".join(waiting))
+    if title_refused:
+        notes.append("no identifier confirmed a public record, and this entry's title is not sent to a source")
+        return fold.build("skipped", "; ".join(notes))
     return fold.build("failed", "; ".join(notes) or "no source has this work")
+
+
+def resolve_probe(probe: Probe, *, sources: Sources | None = None, config: Config, offline: bool = False,
+                  localbib: LocalBib | None = None, kind: str = "reference",
+                  kind_confirmed: bool = True) -> Resolved:
+    """Resolve a freshly scanned PDF before it has an entry.
+
+    Both gates apply: the file must be a paper (never an unsure or personal file),
+    and the kind it is about to get must be one that may be looked up (never a
+    draft). The lines printed near the title check a title match.
+    """
+    if probe.verdict != "paper":
+        return Resolved(state="skipped", note="only a file judged to be a paper is looked up")
+    entry = Entry(kind=kind, kind_confirmed=kind_confirmed, ids=normalise_ids(probe.ids),      # type: ignore[arg-type]
+                  title=probe.title, title_source=probe.title_source)
+    return resolve(entry, sources=sources, config=config, offline=offline, localbib=localbib,
+                   hints=probe.author_lines)
 
 
 # --------------------------------------------------------------------------- applying

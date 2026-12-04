@@ -3,7 +3,10 @@ import http.server
 import json
 import os
 import socketserver
+import subprocess
+import sys
 import threading
+from pathlib import Path
 import time
 import urllib.error
 
@@ -85,6 +88,75 @@ def test_real_urllib_path_ignores_proxy_variables_and_sends_no_secret(planted_en
     assert set(headers) == {"Accept-Encoding", "Host", "User-Agent", "Accept", "Connection"}
     assert headers["User-Agent"].startswith("brutal-scholar/") and "@" not in headers["User-Agent"]
     assert SECRET not in json.dumps(_Echo.seen)
+
+
+class _Redirecting(http.server.BaseHTTPRequestHandler):
+    seen: list = []
+
+    def do_GET(self):
+        type(self).seen.append(self.path)
+        port = self.server.server_address[1]
+        target = {"/good": f"http://127.0.0.1:{port}/landed",
+                  "/to-ftp": "ftp://127.0.0.1/secret",
+                  "/to-key": f"http://127.0.0.1:{port}/landed?api_key=abc"}.get(self.path)
+        if target:
+            self.send_response(302)
+            self.send_header("Location", target)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        body = b'{"landed": true}'
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+def test_redirects_are_followed_but_never_to_another_scheme_or_a_url_with_a_key(paths):
+    _Redirecting.seen = []
+    server = socketserver.TCPServer(("127.0.0.1", 0), _Redirecting)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        t = HttpTransport(paths, timeout=10, max_attempts=1, sleep=lambda s: None)
+        good = t.get(base + "/good")
+        ftp = t.get(base + "/to-ftp")
+        key = t.get(base + "/to-key")
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert good.status == 200 and good.json() == {"landed": True} and good.url == base + "/landed"
+    assert ftp.status == 302 and key.status == 302
+    assert _Redirecting.seen == ["/good", "/landed", "/to-ftp", "/to-key"]     # the refused targets were never asked
+
+
+_WORKER = """
+import sys, json
+from pathlib import Path
+from brutal_scholar.http import _Lock, _load_state
+from brutal_scholar.fsutil import write_json_atomic
+state = Path(sys.argv[1])
+for _ in range(40):
+    with _Lock(state):
+        s = _load_state(state)
+        s["count"] = s.get("count", 0) + 1
+        write_json_atomic(state, s)
+"""
+
+
+def test_the_state_lock_excludes_other_processes(paths):
+    """Four real processes each add 40 to a counter in the state file. Without the lock, updates are lost."""
+    import brutal_scholar
+    src = str(Path(brutal_scholar.__file__).resolve().parents[1])
+    procs = [subprocess.Popen([sys.executable, "-I", "-c", f"import sys; sys.path.insert(0, {src!r})\n" + _WORKER,
+                               str(paths.http_state)]) for _ in range(4)]
+    assert [p.wait(timeout=120) for p in procs] == [0, 0, 0, 0]
+    assert json.loads(paths.http_state.read_text(encoding="utf-8"))["count"] == 160
+    assert not Path(str(paths.http_state) + ".lock").exists()
 
 
 def test_the_real_opener_has_no_proxy_handler(paths):

@@ -123,6 +123,7 @@ class ArxivClient:
                 out[parts[0]] = self._memo[parts[0]]
             elif parts[0] not in todo:
                 todo.append(parts[0])
+        todo.sort()                              # the same set of IDs is the same URL, so the cache answers it
         for i in range(0, len(todo), BATCH):
             batch = todo[i:i + BATCH]
             if len(batch) == 1:

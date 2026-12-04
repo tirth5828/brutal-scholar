@@ -80,7 +80,8 @@ def run(args, ctx):
             "offline": offline, "entries": shown}
     if sources is not None:
         transport = sources.transport
-        data["requests"] = getattr(transport, "requests", None)
+        sent = getattr(transport, "requests", None)
+        data["requests"] = sent if isinstance(sent, int) else None
         data["openalex_searches_left"] = budget_left(transport, OPENALEX_HOST)
         if counts["deferred"]:
             ctx.warn(f"{counts['deferred']} lookups were postponed (budget, rate limit or network). "
