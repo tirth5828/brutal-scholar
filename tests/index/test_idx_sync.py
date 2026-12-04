@@ -394,3 +394,45 @@ def test_five_thousand_entries_are_embedded_in_bounded_batches(lib):
     assert idx.search("unique1230", k=1, mode="exact")[0].entry_id == "e-0000001230"
     again = Index(lib.paths, store, CountingEmbedder()).sync()
     assert (again.added, again.unchanged, again.embedded) == (0, 5000, 0)
+
+
+_HOLDER = """
+import sys, lancedb
+table = lancedb.connect(sys.argv[1]).open_table("chunks")
+rows = table.search().select(["entry_id"]).limit(1000).to_arrow().num_rows
+hits = table.search("zebra", query_type="fts", fts_columns="fts_text").select(["entry_id", "_score"]).limit(5).to_list()
+print("ready", rows, len(hits), flush=True)
+sys.stdin.readline()                      # keep the table open until the parent says so
+print("still", table.count_rows(), flush=True)
+"""
+
+
+def test_another_process_holding_the_table_open_does_not_break_sync_or_drop(lib, three):
+    """On Windows an open file cannot be deleted; a reader in another process must not stop a sync."""
+    import subprocess
+    import sys
+    lib.index().sync()
+    holder = subprocess.Popen([sys.executable, "-c", _HOLDER, str(lib.paths.index / "lance")],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    try:
+        assert holder.stdout.readline().split() == ["ready", "12", "2"]      # 12 rows; zebra's front and a chunk
+        late = lib.add("Okapi Tracking", abstract="Okapi live in forests. " + LONG)
+        shutil.rmtree(lib.paths.library / three.bread.slug)
+        idx = lib.index()
+        report = idx.sync()                                  # deletes, adds, re-indexes and compacts under the reader
+        assert (report.added, report.removed, report.rows) == (1, 1, 9)
+        assert all("not compacted" in w or "keyword index" in w for w in report.warnings)   # tolerated, never fatal
+        assert idx.search("okapi forests", k=1)[0].entry_id == late.id
+        assert idx.search("okapi", mode="exact")[0].entry_id == late.id
+        idx.drop()                                          # must leave either nothing or something sync can repair
+        assert not lib.paths.index_manifest.exists()
+        with pytest.raises(IndexStale):
+            lib.index().search("okapi")
+        rebuilt = lib.index().sync()
+        assert rebuilt.rows == 9 and lib.index().search("okapi forests", k=1)[0].entry_id == late.id
+        holder.stdin.write("go\n")
+        holder.stdin.flush()
+        holder.stdout.readline()
+    finally:
+        holder.kill()
+        holder.wait(timeout=10)

@@ -37,7 +37,10 @@ SRC = REPO / "plugins" / "brutal-scholar" / "python" / "src"
 
 # bakeoff.md, "bge-small-en-v1.5, ta+intro": 363 papers, 40 queries.
 BASELINE = {"R@1": 0.825, "R@5": 1.0, "R@10": 1.0, "MRR": 0.906}
+BAKEOFF_PAPERS = 363
 PASS_R5 = 0.95
+# The bake-off's rank of each query's target with that recipe (results/retrieval-1.json, "bge-small/ta+intro").
+BAKEOFF_RANKS = {"t03": 2, "t05": 2, "t06": 2, "t07": 2, "t08": 4, "t10": 2, "t30": 2}      # every other query: 1
 COLS = ("R@1", "R@5", "R@10", "MRR")
 
 
@@ -169,9 +172,15 @@ def main(argv: list[str] | None = None) -> int:
     low = [(q, r) for q, r in zip(queries, ranks) if r is None or r > 5]
     gate1, gate2 = not misses, overall["R@5"] >= PASS_R5
 
+    # Bake-off numbers only mean something for the 40 bake-off queries and the real model.
+    acceptance = Path(a.queries).resolve() == (HERE / "queries.json").resolve() and not a.fake_embedder
+    embedder = index.status()["expected"]["embedder"]
     print()
     print(f"retrieval acceptance: {len(entries)} entries, {n_files} files, {sync.rows} index rows, "
-          f"{len(queries)} queries, embedder {index.status()['expected']['embedder']}")
+          f"{len(queries)} queries (bake-off: {BAKEOFF_PAPERS} papers, 40 queries)")
+    print(f"embedder: {embedder}")
+    if not acceptance:
+        print("NOTE: not an acceptance run (other queries or the fake embedder); the bake-off row is for reference only")
     print(f"gate 1, coverage: {'PASS' if gate1 else 'FAIL'}  "
           f"{len(queries) - len(misses)}/{len(queries)} query targets map to an entry")
     for m in misses:
@@ -186,16 +195,25 @@ def main(argv: list[str] | None = None) -> int:
         print("queries not in the top 5:")
         for q, r in low:
             where = f"rank {r}" if r is not None else f"not in the top {a.k}"
-            print(f"    {q['id']:<5} {where:<22} {', '.join(q['targets'])}")
+            was = f"bake-off rank {BAKEOFF_RANKS.get(q['id'], 1)}   " if acceptance else ""
+            print(f"    {q['id']:<5} {where:<22} {was}{', '.join(q['targets'])}")
     else:
         print("every query has its target in the top 5")
+    if acceptance:
+        moved = [(q["id"], BAKEOFF_RANKS.get(q["id"], 1), r) for q, r in zip(queries, ranks)
+                 if r != BAKEOFF_RANKS.get(q["id"], 1)]
+        if moved:
+            print("ranks that differ from the bake-off (query: then -> now): "
+                  + ", ".join(f"{i}: {b} -> {r if r is not None else 'none'}" for i, b, r in moved))
+        else:
+            print("every rank equals the bake-off's")
 
     out_dir = Path(a.out)
     out_dir.mkdir(parents=True, exist_ok=True)
     summary = {"entries": len(entries), "files": n_files, "rows": sync.rows, "k": a.k, "metrics": overall,
                "by_type": by_type, "baseline": BASELINE, "gate_coverage": gate1, "gate_recall": gate2,
                "uncovered": misses, "ranks": {q["id"]: r for q, r in zip(queries, ranks)}, "ingest": ingest_report,
-               "embedder": index.status()["expected"]["embedder"], "seconds": round(time.time() - t0, 1)}
+               "embedder": embedder, "acceptance": acceptance, "seconds": round(time.time() - t0, 1)}
     (out_dir / "last-run.json").write_text(json.dumps(summary, indent=1) + "\n", encoding="utf-8", newline="\n")
     print(f"\n{'PASS' if gate1 and gate2 else 'FAIL'}  (summary: {out_dir / 'last-run.json'})")
     return 0 if gate1 and gate2 else 1
