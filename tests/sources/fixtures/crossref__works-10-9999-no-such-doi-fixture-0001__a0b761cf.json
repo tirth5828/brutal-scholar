@@ -1,0 +1,16 @@
+{
+  "url": "https://api.crossref.org/works/10.9999%2Fno-such-doi-fixture-0001",
+  "final_url": "https://api.crossref.org/works/10.9999%2Fno-such-doi-fixture-0001",
+  "accept": "application/json",
+  "purpose": "crossref: work by DOI",
+  "recorded_at": "2026-12-04T18:49:57+00:00",
+  "status": 404,
+  "error": "",
+  "headers": {
+    "Content-Type": "text/plain",
+    "x-rate-limit-limit": "5",
+    "x-rate-limit-interval": "1s",
+    "x-concurrency-limit": "1"
+  },
+  "body": "Resource not found."
+}

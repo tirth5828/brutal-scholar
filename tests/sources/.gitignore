@@ -1,0 +1,2 @@
+# The recording script's own pacing state, cache and outbound log (its request ledger).
+.record-state/
