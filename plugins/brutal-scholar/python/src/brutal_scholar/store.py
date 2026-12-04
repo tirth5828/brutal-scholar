@@ -737,6 +737,7 @@ class Store:
         """Take a deleted entry out of the id map, the folder listing and both cache files."""
         self._generation += 1
         self._folder_names().pop(slug.casefold(), None)
+        self._next_suffix.clear()             # the folder name is free again
         if self._slug_by_id is not None:
             self._slug_by_id.pop(entry_id, None)
         cached = self._cached_map()

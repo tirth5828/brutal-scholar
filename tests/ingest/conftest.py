@@ -28,6 +28,7 @@ class Probes:
     def __init__(self, real):
         self.real = real
         self.calls: list[str] = []
+        self.candidates: list = []                        # the candidate handed over with each call
         self.raise_at: dict[int, BaseException] = {}      # 1-based call number -> what to raise instead
         self.raise_for: dict[str, BaseException] = {}     # file name -> what to raise instead
         self.pins = {"unsure-": ("unsure", ["no references section found"]),
@@ -38,6 +39,7 @@ class Probes:
         path = str(path).replace("\\", "/")
         name = os.path.basename(path)
         self.calls.append(path)
+        self.candidates.append(candidate)
         exc = self.raise_at.pop(len(self.calls), None) or self.raise_for.get(name)
         if exc is not None:
             raise exc

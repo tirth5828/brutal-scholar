@@ -35,6 +35,7 @@ import json
 import re
 import shutil
 import time
+import warnings
 from dataclasses import asdict, dataclass
 from datetime import timedelta
 from typing import Callable, Iterable
@@ -434,7 +435,11 @@ class Index:
         delete_unverified=True, compaction_options={"materialize_deletions": True,
         "materialize_deletions_threshold": 0.0})`. Without the threshold a fragment
         keeps its deleted rows until a tenth of it is deleted. `delete_unverified`
-        is safe here because ingest holds the run lock while it purges.
+        also removes files a killed sync left half-written, which may hold the
+        same text. Ingest holds its run lock while it purges; a search or an
+        `index sync` running in another process at that very moment may fail and
+        is simply run again (the index is a cache: `index sync --rebuild` always
+        restores it).
         """
         table = self._table()
         if table is None:
@@ -448,8 +453,11 @@ class Index:
         except Exception:
             return False
         try:
-            table.optimize(cleanup_older_than=timedelta(0), delete_unverified=True,
-                           compaction_options={"materialize_deletions": True, "materialize_deletions_threshold": 0.0})
+            with warnings.catch_warnings():   # lancedb warns that older versions go: that is the point here
+                warnings.simplefilter("ignore", UserWarning)
+                table.optimize(cleanup_older_than=timedelta(0), delete_unverified=True,
+                               compaction_options={"materialize_deletions": True,
+                                                   "materialize_deletions_threshold": 0.0})
         except Exception:
             return False
         return True

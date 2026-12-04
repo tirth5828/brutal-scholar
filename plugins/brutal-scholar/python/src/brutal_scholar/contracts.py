@@ -1,19 +1,35 @@
 """Frozen contracts. CONTRACT FILE: owned by the lead; do not edit in a workstream.
 
 If a workstream needs a change here, it reports the need; it does not edit.
-The signatures below are the seams between workstreams. Behind them, each
-workstream owns its module and may add private helpers freely.
+The signatures below are the seams between modules. Behind them, each module
+may add private helpers freely.
 
-  scan.py      iter_candidates(roots, rules) -> Iterator[Candidate]   # names and stat only
+  scan.py      iter_candidates(roots, rules) -> Iterator[Candidate]   # names and stat only; applies the skip rules
                probe_pdf(path, candidate=None) -> Probe               # THE ONLY place a PDF is opened
                effective_verdict(probe, rules, candidate=None) -> (verdict, reason)   # applies the learned rules
-               load_rules(path) -> dict ; census(roots, rules) -> dict ; in_latex_project(pdf_path) -> bool
-  store.py     Store(paths): get, iter_entries, create, update, attach_file, merge,
+               load_rules(path) -> dict ; Rules.of(rules) ; census(roots, rules) -> dict
+               in_latex_project(pdf_path) -> bool
+  rules.py     load_rules(paths) / save_rules(paths, rules) ; add_rule / remove_rule ; skips, says_paper,
+               says_not_paper, wants_reconsider ; pattern_for(name)
+               The one rules file is <data>/state/rules.json. Keys: skip_folders, skip_name_patterns,
+               treat_as_paper, treat_as_not_paper, skip_producers, reconsider (and schema). scan.Rules
+               compiles every key; rules.py answers through it. Unknown keys are kept on rewrite.
+  journal.py   Journal(path): begin_run, start, probed, done, stop, forget, end_run, compact   # the scan journal
+               PathList(file)   # the quarantine and the skip list: one line per path
+               RunLock(file)    # one ingest at a time (paths.ingest_lock)
+  store.py     Store(paths): get, get_raw, iter_entries(include_merged=False), entry_dir, create, update,
+               attach_file, detach_file(id, sha1_or_path), merge(keep_id, drop_id), delete(id, force=False),
+               set_field, set_status, set_kind, add_project, remove_project, add_note,
                write_text, text_for, best_text
+               A hand edit (set_*) writes provenance "user" for the field it changes.
   kinds.py     decide_kind(authors, *, has_public_record, identity, is_latex_project) -> (Kind, confirmed)
                name_matches(name, identity) -> bool ; parse_author_lines(lines, identity=None) -> list[Author]
   safety.py    clean(text, limit) ; CONTENT_NOTICE          # all document text leaving the command
-  identity.py  normalise_ids(ids) -> Ids ; IdentityIndex(store).find(...) -> Match | None
+  model.py     Entry.summary() / Entry.view()                # everything printed for an agent; every field cleaned
+               shown_path(path)                              # a file path for printing: spaces kept, nothing invisible
+  identity.py  normalise_ids(ids) -> Ids
+               IdentityIndex(store): find(ids, *, sha1, path, title, first_author) -> Match | None ; add(entry),
+               remove(entry_id), refresh()   # after a merge: remove the dropped id, add the kept entry again
   text.py      pages_to_markdown(pages) -> str ; split_pages(md) -> list[str]
                front(md) -> Front ; chunk(md, size) -> list[Chunk]
   http.py      HttpTransport ; may_lookup(entry_or_probe, config) -> bool
@@ -21,12 +37,21 @@ workstream owns its module and may add private helpers freely.
   resolve.py   resolve(entry, *, sources, config, offline, localbib, hints) -> Resolved   # never raises on network failure
                default_sources(paths, config) -> Sources ; resolve_probe(probe, ...) ; apply_resolved(entry, r)
                Provenance "user" marks a field the researcher edited by hand; the resolver never overwrites it.
+               title_source "placeholder" marks a stand-in title: always replaced, never sent to a source.
   arxiv_html.py  fetch_arxiv_markdown(arxiv_id, version, transport) -> str | None ; html_to_markdown(html) -> str
   localbib.py  LocalBib(paths).lookup(ids) -> Resolved | None            # offline, first resolver step
   index.py     index_rows(entry, text_md) -> list[Row]                   # pure; the frozen recipe
-               Index(paths, store, embedder): sync, status, search, drop
-  embed.py     get_embedder() -> Embedder
-  ingest.py    ingest(paths, roots, *, offline, config, progress) -> dict
+               Index(paths, store, embedder): sync(progress=None, dry_run=False) -> SyncReport, status,
+               search, similar(ref, k, filters), drop, purge_deleted(entry_ids=())
+               BSError code MODEL_MISSING when the embedding model is not on the machine.
+  embed.py     get_embedder(threads=None, configured_threads=None) -> Embedder
+               Threads: --threads, else BRUTAL_SCHOLAR_EMBED_THREADS, else Config.embed_threads.
+  ingest.py    ingest(paths, roots, *, offline, config, progress, sync_index, limit, rescan, deep_text) -> dict
+               status, list_quarantine, list_skipped, forget_skipped, answer_quarantine
+  fsutil.py    read_text, write_text_atomic, read_json, write_json_atomic, append_jsonl, read_jsonl,
+               remove(path), remove_tree(path), create_exclusive(path, text) -> bool
+  paths.py     DataPaths: a property for each file and folder of the data folder (rules, scan_journal,
+               quarantine, skip_list, ingest_lock, library_map, entries_cache, ...).
 """
 from __future__ import annotations
 
