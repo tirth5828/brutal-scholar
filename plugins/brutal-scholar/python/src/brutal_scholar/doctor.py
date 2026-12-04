@@ -141,8 +141,9 @@ def _environ_names() -> list[str]:
     time doctor runs. The interpreter keeps the dictionary it built at startup
     (`nt.environ` on Windows, `posix.environ` elsewhere); only its keys are read here.
     """
-    names = {str(n) for n in os.environ}
-    for module in ("nt", "posix"):
+    from .hygiene import SCRUBBED
+    names = {str(n) for n in os.environ} | set(SCRUBBED)   # what scrub() removed, by name
+    for module in ("nt", "posix"):                         # belt and braces: the startup snapshot
         try:
             raw = getattr(__import__(module), "environ", {})
         except ImportError:

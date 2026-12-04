@@ -28,11 +28,17 @@ def key_like_names(environ=None) -> list[str]:
     return sorted(out)
 
 
+# Names (never values) that scrub() removed in this process, so `doctor` can report them.
+SCRUBBED: list[str] = []
+
+
 def scrub() -> list[str]:
     """Drop key-like variables from this process. Returns the names dropped."""
     names = key_like_names()
     for name in names:
         os.environ.pop(name, None)
+        if name not in SCRUBBED:
+            SCRUBBED.append(name)
     os.environ["HF_HUB_DISABLE_IMPLICIT_TOKEN"] = "1"
     os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
     os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
