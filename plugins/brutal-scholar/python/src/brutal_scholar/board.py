@@ -667,7 +667,8 @@ def _timeline(rows: list[dict], sched: dict, today: str) -> str:
     while d < hi:
         if d >= lo:
             label = (_MONTHS[d.month - 1] + (f" {d.year}" if d.month == 1 else "")) if step_month else fmt_short(d.isoformat())
-            ticks.append(f'<span class="tick" style="left:{pct(d)}%">{esc(label)}</span>')
+            minor = " minor" if len(ticks) % 2 else ""
+            ticks.append(f'<span class="tick{minor}" style="left:{pct(d)}%">{esc(label)}</span>')
         d = date(d.year + (d.month == 12), d.month % 12 + 1, 1) if step_month else d + timedelta(days=7)
     marks = f'<span class="mark mk-today" style="left:{pct(t0)}%" title="today"></span>'
     if sched["deadline"]:
@@ -888,7 +889,7 @@ h1{margin:0;font:600 34px/1.1 var(--serif);letter-spacing:-.01em}
 [role=tab]:hover{color:var(--ink)}
 [role=tab][aria-selected=true]{color:var(--ink);border-bottom-color:var(--accent)}
 .count{font:600 11px/1 var(--mono);padding:3px 6px;border-radius:10px;background:var(--surface-2);color:var(--muted)}
-main{padding-top:30px;padding-bottom:28px}
+main.wrap{padding-top:30px;padding-bottom:28px}
 .view{outline:none}.anchor{display:block;position:relative;top:-60px;visibility:hidden}
 .js .view[hidden]{display:none}
 .section-head{display:flex;justify-content:space-between;align-items:baseline;gap:16px;flex-wrap:wrap;margin:0 0 14px}
@@ -1040,7 +1041,7 @@ main{padding-top:30px;padding-bottom:28px}
   .card-main{padding:14px 14px 12px 16px}.card-head{flex-direction:column;gap:8px}.due{text-align:left}
   .why{flex-direction:column}.facts{grid-template-columns:repeat(2,minmax(0,1fr))}
   .pgrid{grid-template-columns:1fr}.panel.wide{grid-column:auto}
-  .tl-row,.tl-marks{grid-template-columns:96px 1fr}.tl-when{display:none}
+  .tl-row,.tl-marks{grid-template-columns:96px 1fr}.tl-when{display:none}.tick.minor{display:none}
   .dl{grid-template-columns:44px 1fr;gap:10px}.dl-left{grid-column:2}
   .phead{flex-wrap:wrap}
 }
@@ -1055,7 +1056,7 @@ JS = r"""
   var root=document.documentElement;root.className+=' js';
   var tabs=[].slice.call(document.querySelectorAll('[role="tab"]'));
   var names=tabs.map(function(t){return t.getAttribute('href').slice(1);});
-  function show(name,focus){
+  function show(name,focus,remember){
     if(names.indexOf(name)<0)name='overview';
     tabs.forEach(function(t,i){
       var on=names[i]===name,view=document.getElementById(t.getAttribute('aria-controls'));
@@ -1063,21 +1064,21 @@ JS = r"""
       if(view){if(on)view.removeAttribute('hidden');else view.setAttribute('hidden','');}
       if(on&&focus)t.focus();
     });
-    try{history.replaceState(null,'','#'+name);}catch(e){}
+    if(remember){try{history.replaceState(null,'','#'+name);}catch(e){}}
   }
   tabs.forEach(function(t,i){
-    t.addEventListener('click',function(e){e.preventDefault();show(names[i]);window.scrollTo(0,0);});
+    t.addEventListener('click',function(e){e.preventDefault();show(names[i],false,true);window.scrollTo(0,0);});
     t.addEventListener('keydown',function(e){
       var k=e.key,j=i;
       if(k==='ArrowRight')j=(i+1)%tabs.length;else if(k==='ArrowLeft')j=(i-1+tabs.length)%tabs.length;
       else if(k==='Home')j=0;else if(k==='End')j=tabs.length-1;else return;
-      e.preventDefault();show(names[j],true);
+      e.preventDefault();show(names[j],true,true);
     });
   });
   document.addEventListener('click',function(e){
     var a=e.target.closest?e.target.closest('a[data-tab],.jump a'):null;if(!a)return;
     var id=a.getAttribute('href').slice(1),el=document.getElementById(id);if(!el)return;
-    e.preventDefault();show(a.getAttribute('data-tab')||'projects');el.scrollIntoView({block:'start'});
+    e.preventDefault();show(a.getAttribute('data-tab')||'projects',false,true);el.scrollIntoView({block:'start'});
   });
   var h=(location.hash||'').slice(1);
   if(h.indexOf('p-')===0){show('projects');var el=document.getElementById(h);if(el)el.scrollIntoView();}
