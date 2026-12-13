@@ -3,14 +3,17 @@ WORKSTREAM E owns this file. Ideas never leave the machine (ADR 0003): no action
 
     idea capture <text|-> [--via chat|shortcut|email|remote]   one file in inbox/
     idea inbox                                 seeds waiting: inbox/ plus the drop folder, in capture order
-    idea intake <inbox-file> | --text - [--mode full|quick]    idea-NNNN with seed.md verbatim
+    idea intake <inbox-file> | --text - [--mode full|quick]    idea-NNNN: seed.md keeps the seed's text exactly
+                                               as captured; the inbox file's front matter (capture
+                                               time, channel) goes into idea.md
     idea list [--state S]
     idea show <id>                             meta, the next stage and the artifacts present
     idea set <id> [--state S] [--revisit DATE] [--reason TEXT] [--project SLUG] [--mode full|quick]
                   [--note TEXT] [--redo STAGE ...]
     idea stage <id> <stage> --done             checkpoint (the stage's file must be written)
     idea next <id>                             the next stage to run, or none
-    idea similar <id|-> [-k N]                 old ideas close to this one, dropped ones included
+    idea similar <id|-> [-k N]                 old ideas close to this one, dropped ones included, and
+                                               seeds still waiting in the inbox or the drop folder
     idea vocab [-n N]                          technical terms from own papers and references
     idea queue                                 what waits, in capture order, and today's runs against the budget
     idea morning [--date D]                    the facts for the morning brief
@@ -31,7 +34,9 @@ def register(sub, common):
     c.add_argument("text", nargs="?", help="the seed, or - for standard input")
     c.add_argument("--via", choices=("chat", "shortcut", "email", "remote"), default="chat")
     s.add_parser("inbox", parents=[common], help="seeds waiting, in capture order")
-    it = s.add_parser("intake", parents=[common], help="turn an inbox seed into an idea")
+    it = s.add_parser("intake", parents=[common],
+                      help="turn an inbox seed into an idea: seed.md keeps the seed's text exactly as captured, "
+                           "and the inbox file's front matter (capture time, channel) goes into idea.md")
     it.add_argument("file", nargs="?", help="the inbox file")
     it.add_argument("--text", help="the seed itself, or - for standard input")
     it.add_argument("--mode", choices=("full", "quick"), default="full", help="how deep the pipeline goes")
@@ -56,7 +61,9 @@ def register(sub, common):
     sg.add_argument("--done", action="store_true", required=True)
     nx = s.add_parser("next", parents=[common], help="the next stage to run")
     nx.add_argument("id")
-    si = s.add_parser("similar", parents=[common], help="old ideas close to this one, dropped ones included")
+    si = s.add_parser("similar", parents=[common],
+                      help="old ideas close to this one, dropped ones included, and seeds still waiting in the "
+                           "inbox or the drop folder (compared by text; no file is moved)")
     si.add_argument("id", help="an idea id, or - for text on standard input")
     si.add_argument("-k", type=int, default=5)
     vo = s.add_parser("vocab", parents=[common], help="technical terms from your own papers and references")

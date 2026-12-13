@@ -85,3 +85,69 @@ def test_bad_k_and_unknown_ids(cli, new_idea):
     one = new_idea()
     assert cli("idea", "similar", one, "-k", "0")[0] == 2
     assert cli("idea", "similar", "idea-0099")[0] == 1
+
+
+# -- seeds still waiting in the inbox and the drop folder are compared too -------------------------------
+
+def _files(folder):
+    return sorted(p.name for p in folder.iterdir() if p.is_file()) if folder.is_dir() else []
+
+
+def test_a_seed_waiting_in_the_inbox_is_compared_and_left_where_it_is(cli, new_idea, paths):
+    query = new_idea(ZEBRA)
+    new_idea(ROBOT)
+    waiting = cli("idea", "capture", ZEBRA + " across the Serengeti")[1]["data"]["file"]
+    cli("idea", "capture", "   \n")                                       # refused: nothing is written
+    before = (paths.inbox / waiting).read_bytes()
+    code, out = cli("idea", "similar", query, "-k", "5")
+    assert code == 0, out
+    data = out["data"]
+    first = data["results"][0]
+    assert first["kind"] == "inbox" and first["file"] == waiting and first["source"] == "inbox"
+    assert first["gist"].startswith("Track zebra migration") and "id" not in first and first["captured"]
+    assert [r["kind"] for r in data["results"]] == ["inbox", "idea"]
+    assert data["compared"] == 2 and data["compared_inbox"] == 1
+    assert _files(paths.inbox) == [waiting] and (paths.inbox / waiting).read_bytes() == before
+    assert not paths.inbox_done.exists()
+
+
+def test_a_seed_in_the_drop_folder_is_compared_and_an_empty_one_is_skipped(cli, new_idea, paths, config, tmp_path):
+    drop = tmp_path / "phone-ideas"
+    drop.mkdir()
+    config(drop_folder=str(drop))
+    (drop / "walk.txt").write_bytes(b"Classify bird song with graph networks")
+    (drop / "blank.txt").write_bytes(b"  \n")
+    query = new_idea(BIRDS)
+    code, out = cli("idea", "similar", query)
+    assert code == 0, out
+    results = out["data"]["results"]
+    assert [(r["kind"], r.get("file"), r.get("source")) for r in results] == [("inbox", "walk.txt", "drop")]
+    assert out["data"]["compared_inbox"] == 1
+    assert _files(drop) == ["blank.txt", "walk.txt"]                    # nothing moved, nothing deleted
+
+
+def test_text_on_standard_input_meets_the_waiting_seeds_too(cli, stdin, paths):
+    waiting = cli("idea", "capture", BIRDS)[1]["data"]["file"]
+    stdin("graph neural networks that classify bird song")
+    code, out = cli("idea", "similar", "-")
+    assert code == 0 and out["data"]["results"][0]["file"] == waiting
+
+
+def test_a_waiting_seed_is_embedded_once_and_dropped_from_the_cache_when_taken_in(cli, new_idea, paths):
+    query = new_idea(ZEBRA)
+    waiting = cli("idea", "capture", BIRDS)[1]["data"]["file"]
+    first = cli("idea", "similar", query)[1]["data"]
+    assert first["embedded"] == 2
+    again = cli("idea", "similar", query)[1]["data"]
+    assert again["embedded"] == 0 and again["from_cache"] == 2
+    taken = cli("idea", "intake", waiting)[1]["data"]["id"]
+    after = cli("idea", "similar", query)[1]["data"]
+    assert [(r["kind"], r.get("id")) for r in after["results"]] == [("idea", taken)]
+    assert after["compared_inbox"] == 0
+
+
+def test_idea_results_say_they_are_ideas(cli, new_idea):
+    one = new_idea(ZEBRA)
+    new_idea(BIRDS)
+    results = cli("idea", "similar", one)[1]["data"]["results"]
+    assert results and all(r["kind"] == "idea" for r in results)

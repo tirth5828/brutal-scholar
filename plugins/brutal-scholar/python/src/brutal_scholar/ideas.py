@@ -2,15 +2,17 @@
 
 Layout in the data folder:
 
-    inbox/<YYYYMMDD-HHMMSS>-<4 hex>.md   a captured seed, waiting (front matter `captured`, `via`)
+    inbox/<YYYYMMDD-HHMMSS>-<4 hex>.md   a captured seed, waiting (front matter `captured`, `via`, then the text)
     inbox/done/                          seeds already taken in: moved here, never deleted
     ideas/idea-NNNN/idea.md              front matter (FIELDS) and free notes, with every change of state
-    ideas/idea-NNNN/seed.md              the seed exactly as captured, byte for byte; nothing rewrites it
+    ideas/idea-NNNN/seed.md              the seed's text exactly as captured, byte for byte; nothing rewrites
+                                         it. The inbox file's front matter is not copied: its capture time
+                                         and channel go into idea.md (`captured`, `captured_via`)
     ideas/idea-NNNN/<artifacts>          intake.md, prior-work.md, tournament.json + tournament.md,
                                          forge.md, lit-review.md + refs.bib, brief.md
     ideas/idea-NNNN/old/<stamp>/         artifacts set aside by `idea set --redo`
     state/idea-runs.jsonl                one line per stage checkpoint; the daily budget counts intakes
-    .cache/ideas.npz                     idea embeddings for `idea similar` (rebuildable)
+    .cache/ideas.npz                     embeddings of ideas and waiting seeds for `idea similar` (rebuildable)
 
 Lifecycle, as `idea set --state` enforces it:
 
@@ -624,7 +626,10 @@ def _claim_folder(paths: DataPaths) -> tuple[str, Path]:
 
 def intake(paths: DataPaths, cfg, *, ref: str | None = None, text: str | None = None, mode: str = "full",
            now: datetime) -> dict:
-    """Create idea-NNNN from an inbox or drop file (moved to inbox/done/) or from text."""
+    """Create idea-NNNN from an inbox or drop file (moved to inbox/done/) or from text.
+
+    seed.md gets the seed's text exactly as captured. The inbox file's front matter is not part of
+    the seed: its capture time and channel become `captured` and `captured_via` in idea.md."""
     if (ref is None) == (text is None):
         raise UsageError("Give either an inbox file or --text, not both and not neither.",
                          "For example `brutal-scholar idea intake <file>` or `brutal-scholar idea intake --text -`.")
@@ -824,9 +829,21 @@ def _save_cache(path: Path, fingerprint: str, ids: list, hashes: list, vectors) 
             pass
 
 
+def _waiting_seeds(paths: DataPaths, cfg, warn: Warn) -> dict[str, tuple[Pending, str]]:
+    """Seeds still waiting in the inbox or the drop folder, keyed `inbox:<file>` or `drop:<file>`,
+    with their text. Read only: nothing is moved, and an empty seed is left out."""
+    out = {}
+    for p in pending(paths, cfg, warn):
+        seed = p.seed.decode("utf-8", "replace").lstrip("﻿").strip()[:SIMILAR_TEXT_MAX]
+        if seed:
+            out[f"{p.source}:{p.path.name}"] = (p, seed)
+    return out
+
+
 def similar(paths: DataPaths, cfg, *, ref: str | None = None, text: str | None = None, k: int = 5,
             warn: Warn = _quiet) -> dict:
-    """Ideas close to one idea (or to a text), dropped and parked ones included."""
+    """Ideas close to one idea (or to a text), dropped and parked ones included, and the seeds still
+    waiting in the inbox and the drop folder (`kind: "inbox"`; their text only, no file is moved)."""
     if k < 1:
         raise UsageError("-k must be at least 1.", "For example -k 5.")
     query_id = None
@@ -839,9 +856,11 @@ def similar(paths: DataPaths, cfg, *, ref: str | None = None, text: str | None =
     texts = {i: t for i, t in texts.items() if t}
     if query_id is not None and query_id not in texts:
         raise BSError(f"{query_id} has no seed text to compare.", f"Check {query_id}/seed.md.", code="NO_SEED")
+    waiting = _waiting_seeds(paths, cfg, warn)
+    texts.update({key: seed for key, (_p, seed) in waiting.items()})
     others = [i for i in texts if i != query_id]
-    out = {"query": query_id or "-", "k": k, "results": [], "compared": len(others), "embedded": 0,
-           "from_cache": 0, "embedder": None}
+    out = {"query": query_id or "-", "k": k, "results": [], "compared": len(others),
+           "compared_inbox": len(waiting), "embedded": 0, "from_cache": 0, "embedder": None}
     if not others:
         return out                               # nothing to compare: the model is not even loaded
     import numpy as np
@@ -850,7 +869,8 @@ def similar(paths: DataPaths, cfg, *, ref: str | None = None, text: str | None =
     fingerprint = embedder.fingerprint
     cache_file = _cache_path(paths)
     cache = _load_cache(cache_file, fingerprint)
-    ids = sorted(texts, key=_id_number)
+    ids = sorted((i for i in texts if i in ideas), key=_id_number) + list(waiting)   # ideas, then capture order
+    rank = {i: n for n, i in enumerate(ids)}
     hashes = {i: hashlib.sha1(texts[i].encode("utf-8", "replace")).hexdigest() for i in ids}
     missing = [i for i in ids if cache.get(i, ("",))[0] != hashes[i]]
     fresh = dict(zip(missing, embedder.docs([texts[i] for i in missing]))) if missing else {}
@@ -860,11 +880,17 @@ def similar(paths: DataPaths, cfg, *, ref: str | None = None, text: str | None =
     q = matrix[ids.index(query_id)] if query_id else embedder.docs([text.strip()[:SIMILAR_TEXT_MAX]])[0]
     scores = matrix @ np.asarray(q, dtype=np.float32)
     ranked = sorted(((float(scores[n]), i) for n, i in enumerate(ids) if i != query_id),
-                    key=lambda x: (-x[0], _id_number(x[1])))[:k]
+                    key=lambda x: (-x[0], rank[x[1]]))[:k]
     for score, i in ranked:
+        if i in waiting:
+            p, seed = waiting[i]
+            out["results"].append({"kind": "inbox", "file": p.path.name, "path": shown(p.path),
+                                   "source": p.source, "captured": iso(p.captured), "via": p.via,
+                                   "score": round(score, 4), "gist": gist(seed)})
+            continue
         idea = ideas[i]
-        item = {"id": i, "state": idea.state, "score": round(score, 4), "gist": gist(idea.seed_text()),
-                "projects": [clean(p, 80) for p in idea.meta["projects"]]}
+        item = {"kind": "idea", "id": i, "state": idea.state, "score": round(score, 4),
+                "gist": gist(idea.seed_text()), "projects": [clean(p, 80) for p in idea.meta["projects"]]}
         if idea.state == "dropped":
             item["drop_reason"] = clean(idea.meta["drop_reason"], 600) or None
         if idea.state == "parked":
