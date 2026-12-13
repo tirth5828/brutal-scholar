@@ -62,7 +62,12 @@ def run(args, ctx):
         return entry
 
     if args.action == "show":
-        return resolved(args.ref).view()
+        entry = resolved(args.ref)
+        data = entry.view()
+        folder = ctx.paths().library / entry.slug      # the library extras: a summary card and refs.json
+        data["card"] = (folder / "card.md").is_file()
+        data["refs"] = (folder / "refs.json").is_file()
+        return data
 
     if args.action == "list":
         kind = (args.kind or "").strip().lower() or None
