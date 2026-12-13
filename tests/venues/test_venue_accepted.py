@@ -43,6 +43,26 @@ def test_as_leads_adds_venue_tagged_leads_offline(cli, venue_env, dblp, data_dir
         assert e.touched == ""                        # a lead the researcher has not used yet
 
 
+def test_a_lead_keeps_the_abstract_when_its_source_had_one(vpaths):
+    """dblp gives no abstracts, so `entry show` of a lead says abstract: null. A source that has one keeps it."""
+    from brutal_scholar.sources import Work
+    with_abstract = Work(source="openalex", title="A Paper With An Abstract", authors=[Author(name="Ada Example")],
+                         year=2025, abstract="We show a thing.\u200b  Twice.",
+                         ids=Ids(dblp="conf/iclr/AbstractA25"))
+    without = Work(source="dblp", title="A Paper Without One", authors=[Author(name="Ben Sample")], year=2025,
+                   ids=Ids(dblp="conf/iclr/NoAbstractB25"))
+    out = venues.add_leads(vpaths, [with_abstract, without], key="iclr", year=2025, venue_label="ICLR",
+                           stream="conf/iclr")
+    assert len(out["added"]) == 2
+    store = Store(vpaths)
+    by_title = {e.title: e for e in store.iter_entries()}
+    kept = by_title["A Paper With An Abstract"]
+    assert kept.abstract == "We show a thing. Twice."                     # cleaned like every source text
+    assert kept.provenance["abstract"] == "openalex"
+    assert by_title["A Paper Without One"].abstract is None
+    assert "abstract" not in by_title["A Paper Without One"].provenance
+
+
 def test_as_leads_skips_papers_the_library_already_has(cli, venue_env, dblp, data_dir):
     store = Store(DataPaths(data_dir))
     mine = store.create(Entry(kind="own-paper", kind_confirmed=True, title=dblp.papers[1]["title"],

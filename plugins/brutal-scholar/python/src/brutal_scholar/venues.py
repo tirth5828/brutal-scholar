@@ -1100,8 +1100,15 @@ def accepted(key: str, year: int, k: int, client, *, stream: str | None = None, 
     return out, works, warnings
 
 
+ABSTRACT_MAX = 2500     # as sources.Work.to_dict
+
+
 def add_leads(paths, works: list, *, key: str, year: int, venue_label: str, stream: str) -> dict:
-    """Each paper as a library lead with its venue set, offline. Papers the library has are skipped."""
+    """Each paper as a library lead with its venue set, offline. Papers the library has are skipped.
+
+    dblp gives no abstracts, so a lead's abstract is normally empty (`entry show` says null); when the
+    record came with one, the lead keeps it, cleaned, with its source in the provenance.
+    """
     from .cli.add import _find
     from .identity import IdentityIndex, normalise_ids
     from .model import Entry
@@ -1121,12 +1128,15 @@ def add_leads(paths, works: list, *, key: str, year: int, venue_label: str, stre
         if known or match:
             already.append({"id": known or match.entry_id, "title": clean(title, TITLE_MAX)})
             continue
+        abstract = clean(getattr(w, "abstract", None), ABSTRACT_MAX) or None     # dblp has none; keep another's
         entry = Entry(kind="lead", kind_confirmed=True, ids=ids, title=title, title_source="dblp",
                       authors=list(w.authors), venue=venue_label, year=w.year or int(year),
-                      resolve_state="deferred")
+                      abstract=abstract, resolve_state="deferred")
         prov = entry.provenance
         prov.update({"added-from": f"venue accepted {key} {int(year)} (dblp {stream})", "title": "dblp",
                      "authors": "dblp", "venue": "venue accepted", "year": "dblp", "kind": "venue accepted"})
+        if abstract:
+            prov["abstract"] = clean(getattr(w, "source", "") or "dblp", 40)
         for k in ("doi", "arxiv", "acl", "openalex", "dblp"):
             if getattr(ids, k):
                 prov[f"ids.{k}"] = "dblp"
