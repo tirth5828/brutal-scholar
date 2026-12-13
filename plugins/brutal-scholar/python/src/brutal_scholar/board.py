@@ -813,7 +813,6 @@ def _metrics(m: dict) -> str:
 def render(m: dict) -> str:
     """The board as one self-contained HTML file: inline CSS and JS, the data embedded, nothing fetched."""
     today = _d(m["today"])
-    as_of = f"{_DAYS[today.weekday()]}day"
     as_of = {"Mon": "Monday", "Tue": "Tuesday", "Wed": "Wednesday", "Thu": "Thursday", "Fri": "Friday",
              "Sat": "Saturday", "Sun": "Sunday"}[_DAYS[today.weekday()]] + f" {today.day} {_MONTHS_LONG[today.month - 1]} {today.year}"
     c = m["counts"]
