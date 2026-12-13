@@ -7,7 +7,7 @@
     persona set-model <name> <model>             an override in config.json (the file's own model clears it)
     persona cap <N|none>                         the most voting seats per panel
     persona add <name> [--from -|FILE] [--replace]   a custom persona into <data>/personas/
-    persona check <file> --task T [--ids|--pooled|--pairs|--items|--seat]
+    persona check <file> --task T [--ids|--pooled|--pairs|--items|--seat|--stances]
                                                  a seat's answer file against its task: what to keep, what
                                                  to reject and why, and the exact retry message
 """
@@ -37,6 +37,7 @@ def register(sub, common):
     ck.add_argument("--seat", help="round 2: the seat's name, to mark its stances on its own items")
     ck.add_argument("--pairs", help="ideas judge and split: the seat's pairs, as c1:c2,c3:c4")
     ck.add_argument("--items", help="pool: a JSON file of the round-1 items by persona (or panel-round1.json)")
+    ck.add_argument("--stances", help="rule: panel-round2.json (with --pooled panel-round1.json)")
     sm = s.add_parser("set-model", parents=[common])
     sm.add_argument("name")
     sm.add_argument("model", choices=MODELS)
@@ -152,8 +153,21 @@ def _json_file(path: str, what: str):
 def _check(args, ctx) -> dict:
     """A seat's answer file against its task. Needs no data folder: it reads only the files named."""
     from ..errors import UsageError
-    from ..personas import check_answer, load_answer, task_name
+    from ..personas import check_answer, check_ruling, load_answer, task_name
     task = task_name(args.task)
+    if task == "rule":
+        if not (args.pooled and args.stances):
+            raise UsageError("The ruling is checked against both panel files.",
+                             "Add --pooled <panel-round1.json> --stances <panel-round2.json>.")
+        r1, r2 = _json_file(args.pooled, "--pooled"), _json_file(args.stances, "--stances")
+        text, problem = load_answer(args.file, markdown=True)
+        if problem:
+            out = check_ruling("", r1, r2)
+            out["problems"].insert(0, problem)
+            out["retry"] = "Your ruling failed the check: " + problem + ". Write the whole panel-ruling.md there."
+        else:
+            out = check_ruling(text, r1, r2)
+        return {"file": str(args.file).replace("\\", "/"), **out}
     data, problem = load_answer(args.file)
     ids = [x.strip() for x in args.ids.split(",") if x.strip()] if args.ids else None
     pooled = None

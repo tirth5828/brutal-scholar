@@ -434,7 +434,7 @@ TITLE_WORDS = 12
 TASKS = {   # task as the prompt names it -> what each element is
     "review round 1": "item", "ideas attack": "item", "ideas test": "item",
     "review round 2": "stance", "ideas propose": "proposal", "ideas judge": "judgment",
-    "pool": "pooled", "split": "ruling",
+    "pool": "pooled", "split": "ruling", "rule": "markdown",
 }
 
 
@@ -581,7 +581,7 @@ def _check_pool(data: list, items: dict | None) -> list[str]:
     return problems
 
 
-def load_answer(path) -> tuple[object, str | None]:
+def load_answer(path, markdown: bool = False) -> tuple[object, str | None]:
     """(the parsed answer, None) or (None, the problem). A file wrapped in one ```json fence is read too."""
     import json
     from .fsutil import read_text
@@ -597,6 +597,8 @@ def load_answer(path) -> tuple[object, str | None]:
         text = fence.group(1)
     if not text:
         return None, "the answer file is empty: write a JSON list (`[]` when you found nothing)"
+    if markdown:
+        return text, None
     try:
         return json.loads(text), None
     except ValueError as exc:
@@ -658,4 +660,105 @@ def _finish(out: dict) -> dict:
     out["retry"] = None if out["ok"] else (
         "Your answer file failed the check: " + " | ".join(lines) +
         ". Write the whole corrected answer, a JSON list, to the same file; keep the elements that were fine.")
+    return out
+
+
+# -- checking the chair's ruling -------------------------------------------------------------------
+# panel-ruling.md's Items table: one row per pooled ID; Raised by "<n> of <m>"; Round 2 in one form
+# that keeps support from the seats that raised the item (`own`) apart from independent support;
+# the Ruling in one fixed vocabulary. The dry run's chairs wrote eleven ruling phrasings and, on the
+# review panel, "6 support" for items whose six supporters had all raised them.
+
+RULINGS = ("stands", "upheld", "downgraded", "upgraded", "dismissed")
+RULING_NOTES = ("narrowed", "sub-point withdrawn")
+_RULING_CELL = re.compile(r"^(?P<word>[a-z-]+)(?: \((?P<note>[a-z -]+)\))?$")
+_FROM = re.compile(r"^(?P<new>[A-Z]+) \(from (?P<old>[A-Z]+)\)$")
+
+
+def load_json(path):
+    from .fsutil import read_json
+    return read_json(Path(path), default=None)
+
+
+def round2_cell(item_id: str, stances: dict) -> str:
+    """'<i> independent support, <o> own support, <c> challenge' for one pooled item."""
+    ind = own = chal = 0
+    for answers in (stances or {}).values():
+        for s in answers or []:
+            if not isinstance(s, dict) or s.get("item") != item_id:
+                continue
+            if s.get("stance") == "challenge":
+                chal += 1
+            elif s.get("own"):
+                own += 1
+            else:
+                ind += 1
+    return f"{ind} independent support, {own} own support, {chal} challenge"
+
+
+def _table_rows(text: str) -> list[list[str]]:
+    rows = []
+    for line in text.splitlines():
+        if re.match(r"^\|\s*P\d+\s*\|", line):
+            rows.append([c.strip() for c in line.strip().strip("|").split("|")])
+    return rows
+
+
+def check_ruling(text: str, round1: dict, round2: dict) -> dict:
+    """The Items table of panel-ruling.md against panel-round1.json and panel-round2.json."""
+    pooled = {p.get("id"): p for p in (round1 or {}).get("pooled", []) if isinstance(p, dict)}
+    answered = len((round1 or {}).get("seats") or [])
+    stances = (round2 or {}).get("stances") or {}
+    problems, seen = [], []
+    rows = _table_rows(text or "")
+    if not rows:
+        problems.append("the ruling has no Items table rows (| P01 | ... |)")
+    for cells in rows:
+        pid = cells[0]
+        if len(cells) != 7:
+            problems.append(f"{pid}: the row has {len(cells)} cells, not 7 (ID, Location, Finding, Severity, "
+                            "Raised by, Round 2, Ruling)")
+            continue
+        if pid not in pooled:
+            problems.append(f"{pid} is not a pooled ID")
+            continue
+        if pid in seen:
+            problems.append(f"{pid} has two rows")
+        seen.append(pid)
+        item, sev_cell, raised, r2, ruling = pooled[pid], cells[3], cells[4], cells[5], cells[6]
+        n = len({s.get("persona") for s in item.get("sources") or [] if isinstance(s, dict)})
+        if raised != f"{n} of {answered}":
+            problems.append(f"{pid}: Raised by reads {raised!r}, not '{n} of {answered}'")
+        want = round2_cell(pid, stances)
+        if r2 != want:
+            problems.append(f"{pid}: Round 2 reads {r2!r}, not {want!r}")
+        m = _RULING_CELL.match(ruling)
+        if not m or m["word"] not in RULINGS or (m["note"] and m["note"] not in RULING_NOTES) \
+                or (m["note"] and m["word"] == "dismissed"):
+            problems.append(f"{pid}: the ruling {ruling!r} is not one of {', '.join(RULINGS)}, with at most "
+                            "(narrowed) or (sub-point withdrawn) after any but dismissed")
+            continue
+        old = item.get("severity")
+        word = m["word"]
+        if word in ("stands", "upheld") and sev_cell != old:
+            problems.append(f"{pid}: {word}, so Severity reads {old!r}, not {sev_cell!r}")
+        elif word == "dismissed" and sev_cell != "none":
+            problems.append(f"{pid}: dismissed, so Severity reads 'none', not {sev_cell!r}")
+        elif word in ("downgraded", "upgraded"):
+            f = _FROM.match(sev_cell)
+            if not f or f["old"] != old or f["new"] not in SEVERITIES:
+                problems.append(f"{pid}: {word}, so Severity reads '<new> (from {old})', for example "
+                                f"'UNCERTAIN (from {old})', not {sev_cell!r}")
+            elif old in SEVERITIES:
+                lower = SEVERITIES.index(f["new"]) > SEVERITIES.index(old)
+                if word == "downgraded" and not lower:
+                    problems.append(f"{pid}: downgraded, but {f['new']} is not below {old}")
+                if word == "upgraded" and lower or word == "upgraded" and f["new"] == old:
+                    problems.append(f"{pid}: upgraded, but {f['new']} is not above {old}")
+    problems += [f"{pid} has no row in the Items table" for pid in pooled if pid not in seen]
+    out = {"task": "rule", "ok": not problems, "rows": len(rows), "problems": problems, "kept": [], "rejected": [],
+           "missing_pairs": [], "counts": {}}
+    out["retry"] = None if out["ok"] else (
+        "Your ruling failed the check: " + " | ".join(problems) +
+        ". Write the whole corrected panel-ruling.md to the same file.")
     return out
