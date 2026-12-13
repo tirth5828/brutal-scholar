@@ -53,7 +53,7 @@ def register(sub, common):
 
 def _year(value):
     from ..errors import UsageError
-    if value is not None and not 1950 <= value <= 2100:
+    if value is not None and not 1900 <= value <= 2100:
         raise UsageError(f"{value} is not a usable year.", "Give the edition's year, such as 2027.")
     return value
 
@@ -90,7 +90,10 @@ def run(args, ctx):
     year = _year(getattr(args, "year", None))
 
     if action == "refresh":
-        return venues.refresh(paths, transport, force=args.force)
+        out, warnings = venues.refresh(paths, transport, force=args.force)
+        for warning in warnings:
+            ctx.warn(warning)
+        return out
 
     if action == "find":
         vd = data(required=False)

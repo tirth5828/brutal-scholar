@@ -196,14 +196,28 @@ def _valid_acc(data) -> bool:
     return isinstance(data, list) and all(isinstance(a, dict) for a in data)
 
 
-def series_id(s: dict) -> str:
-    ck = str(s.get("conference_key") or "")
-    return (ck.rsplit("/", 1)[-1].lower() if ck else "") or _alnum(s.get("title")) or "venue"
+def norm_key(text) -> str | None:
+    """A venue key that is safe as one folder name: lower-case letters, digits and single dashes,
+    at most 40 characters, not a Windows device name. None when `text` cannot become one."""
+    from .records import _RESERVED
+    k = re.sub(r"[^a-z0-9]+", "-", str(text or "").lower()).strip("-")
+    return k if _KEY.match(k) and k not in _RESERVED else None
+
+
+def _key_parts(s: dict) -> list[str]:
+    return [p for p in re.split(r"[/\\]+", str(s.get("conference_key") or "")) if p]
+
+
+def series_id(s: dict) -> str | None:
+    """ccfddl's series id (`AI/iclr` -> `iclr`), normalised; None when neither it nor the title gives a safe key.
+    ccfddl's files are downloaded data: nothing in them is trusted as a path."""
+    parts = _key_parts(s)
+    return (norm_key(parts[-1]) if parts else None) or norm_key(s.get("title"))
 
 
 def _area(s: dict) -> str:
-    ck = str(s.get("conference_key") or "")
-    return (ck.split("/", 1)[0].lower() if "/" in ck else _alnum(s.get("sub"))) or "x"
+    parts = _key_parts(s)
+    return (norm_key(parts[0]) if len(parts) > 1 else None) or norm_key(s.get("sub")) or "x"
 
 
 class VenueData:
@@ -212,7 +226,6 @@ class VenueData:
 
     def __init__(self, series: list, accept: list, *, fetched_at: str = "", origin: str = "network",
                  age_days: float = 0.0, warnings: list | None = None):
-        self.series = [s for s in series if isinstance(s, dict) and s.get("title")]
         self.fetched_at = fetched_at
         self.origin = origin
         self.age_days = age_days
@@ -223,20 +236,34 @@ class VenueData:
                 self.rates[str(a.get("conference_key") or a.get("title") or "")] = a["accept_rates"]
         self.by_key: dict[str, dict] = {}
         self.ambiguous: dict[str, list[str]] = {}
+        self.skipped = 0
         groups: dict[str, list[dict]] = {}
-        for s in self.series:
-            groups.setdefault(series_id(s), []).append(s)
+        for s in series or []:
+            if not isinstance(s, dict) or not s.get("title"):
+                continue
+            sid = series_id(s)
+            if sid is None:
+                self.skipped += 1
+                continue
+            groups.setdefault(sid, []).append(s)
         for sid, group in groups.items():
             if len(group) == 1:
                 self.by_key[sid] = group[0]
                 continue
             keys = []
             for s in group:
-                k = f"{sid}-{_area(s)}"
+                k = norm_key(f"{sid}-{_area(s)}")
+                if k is None or k in self.by_key or k in groups:
+                    self.skipped += 1
+                    continue
                 self.by_key[k] = s
                 keys.append(k)
             self.ambiguous[sid] = keys
+        self.series = list(self.by_key.values())
         self.key_of = {id(s): k for k, s in self.by_key.items()}
+        if self.skipped:
+            self.warnings.append(f"{self.skipped} ccfddl series were skipped: their ids cannot be made into a safe "
+                                 "venue key.")
 
     def key(self, s: dict) -> str:
         return self.key_of[id(s)]
@@ -356,12 +383,13 @@ def load(paths, get_transport, *, force: bool = False) -> VenueData:
     return VenueData(conf, acc, fetched_at=stamp, origin="network", age_days=0.0, warnings=warnings)
 
 
-def refresh(paths, get_transport, *, force: bool = False) -> dict:
+def refresh(paths, get_transport, *, force: bool = False) -> tuple[dict, list[str]]:
+    """(what is cached now, warnings)."""
     data = load(paths, get_transport, force=force)
     editions = sum(len(s.get("confs") or []) for s in data.series)
-    return {**data.summary(), "series": len(data.series), "editions": editions,
+    return {**data.summary(), "series": len(data.series), "editions": editions, "skipped": data.skipped,
             "series_with_acceptance_rates": len(data.rates), "cache": paths.venue_cache.as_posix(),
-            "max_age_days": CACHE_DAYS, "note": DATE_NOTE}
+            "max_age_days": CACHE_DAYS, "note": DATE_NOTE}, data.warnings
 
 
 # --------------------------------------------------------------------------- one venue
@@ -382,8 +410,10 @@ def stream_key(s: dict) -> str:
 
 def source_url(s: dict) -> str:
     """The page the ccfddl facts for this series come from."""
-    ck = str(s.get("conference_key") or "").strip("/")
-    return f"{REPO_URL}/blob/main/conference/{ck}.yml" if ck else CONF_URL
+    ck = str(s.get("conference_key") or "")
+    if not re.fullmatch(r"[A-Za-z]{1,8}/[A-Za-z0-9&_-]{1,60}", ck):
+        return CONF_URL
+    return f"{REPO_URL}/blob/main/conference/{urllib.parse.quote(ck, safe='/')}.yml"
 
 
 def is_ccfddl_source(url) -> bool:
@@ -644,18 +674,44 @@ def canonical_key(data: VenueData | None, text: str) -> tuple[str, bool]:
             return data.resolve(text), True
         except NotFound:
             pass
+    return check_key(text), False
+
+
+def check_key(text) -> str:
+    """The key as typed, lower-cased, if it is safe as a folder name; a usage error otherwise."""
     from .records import _RESERVED
     k = str(text or "").strip().lower()
     if not _KEY.match(k) or k in _RESERVED:
         raise UsageError(f"{clean(text, 60)!r} is not a usable venue key.",
-                         "Use lower-case letters, digits and dashes, such as `tmlr` or `neurips-ws-xai`.")
-    return k, False
+                         "Use lower-case letters, digits and dashes (at most 40), such as `tmlr` or `neurips-ws-xai`.")
+    return k
+
+
+def check_track(text) -> str:
+    from .records import _RESERVED
+    t = str(text or "").strip().lower()
+    if t and (not _KEY.match(t) or t in _RESERVED):
+        raise UsageError(f"{clean(text, 60)!r} is not a usable track name.",
+                         "Use a short name of lower-case letters, digits and dashes, such as `main` or "
+                         "`datasets-benchmarks`.")
+    return t
+
+
+def check_year(value) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not 1900 <= value <= 2100:
+        raise UsageError(f"{clean(str(value), 20)!r} is not a usable year.", "Give the edition's year, such as 2027.")
+    return value
 
 
 def brief_path(paths, key: str, year: int, track: str = "") -> Path:
-    from .records import slug
-    folder = str(int(year)) + (f"-{slug(track, 24)}" if str(track or "").strip() else "")
-    return paths.venues / key / folder / "brief.md"
+    """venues/<key>/<year>[-<track>]/brief.md. Every part is checked, and the result must lie inside venues/."""
+    key, year, track = check_key(key), check_year(year), check_track(track)
+    path = paths.venues / key / (f"{year}-{track}" if track else str(year)) / "brief.md"
+    root = paths.venues.resolve()
+    if not path.resolve().is_relative_to(root):
+        raise UsageError(f"The brief's path would leave the venues folder ({key!r}, {track!r}).",
+                         "Use a plain venue key and track name.")
+    return path
 
 
 def brief_info(paths, data: VenueData | None, text: str, year: int, track: str, today: date) -> dict:
@@ -667,7 +723,7 @@ def brief_info(paths, data: VenueData | None, text: str, year: int, track: str, 
     if data is not None and listed:
         eds = _editions(data.by_key[key])
         newest = eds[-1]["year"] if eds else None
-    out = {"key": key, "year": int(year), "track": str(track or ""), "path": path.as_posix(), "exists": path.exists(),
+    out = {"key": key, "year": year, "track": check_track(track), "path": path.as_posix(), "exists": path.exists(),
            "written": None, "age_days": None, "stale": False, "reason": "", "needs_writing": True,
            "newest_edition": newest, "in_ccfddl": listed, "max_age_days": BRIEF_MAX_AGE_DAYS}
     if not out["exists"]:
@@ -767,6 +823,7 @@ def _new_entry(data: VenueData, key: str, year: int) -> tuple[dict, dict | None]
 
 
 def watch_add(paths, data: VenueData, text: str, year: int, today: date) -> tuple[dict, list[str]]:
+    year = check_year(year)
     key = data.resolve(text)
     doc = read_watch(paths)
     have = _watched(doc, key, year)
@@ -802,6 +859,7 @@ def _parse_pairs(pairs: list[str]) -> dict:
 def watch_set(paths, data: VenueData | None, text: str, year: int, pairs: list[str], source: str, today: date, *,
               title: str = "", tz: str = "") -> tuple[dict, list[str]]:
     """Record dates read from the venue's own page. Adds the venue to the list when it is not on it."""
+    year = check_year(year)
     dates = _parse_pairs(pairs)
     source = str(source or "").strip()
     if not _http_url(source):

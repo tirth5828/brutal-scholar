@@ -19,9 +19,9 @@ def test_a_missing_brief_needs_writing(cli, venue_env, data_dir):
 
 
 def test_a_track_gets_its_own_short_folder_and_an_alias_the_canonical_key(cli, venue_env):
-    _, out = cli("venue", "brief", "NeurIPS", "--year", "2026", "--track", "Datasets and Benchmarks")
-    assert out["data"]["path"].endswith("venues/nips/2026-datasets-and-benchmarks/brief.md")
-    assert out["data"]["track"] == "Datasets and Benchmarks"
+    _, out = cli("venue", "brief", "NeurIPS", "--year", "2026", "--track", "Datasets-Benchmarks")
+    assert out["data"]["path"].endswith("venues/nips/2026-datasets-benchmarks/brief.md")
+    assert out["data"]["track"] == "datasets-benchmarks"
 
 
 def test_a_recent_brief_is_fresh(cli, venue_env, data_dir):
