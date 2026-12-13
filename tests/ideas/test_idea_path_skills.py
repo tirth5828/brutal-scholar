@@ -1,0 +1,242 @@
+"""The idea path's skills against each other and against the command (fixes from the second dry run, 12/13).
+
+The run counted every refs and cites call as a whole OpenAlex search, stopped lit-review at 37 searches
+left because the pipeline's gate (30) and lit-review's own (40) disagreed, revised forge candidates whose
+search came a round late, and left the brief without the run's subagent calls.
+"""
+import re
+from pathlib import Path
+
+from brutal_scholar import http as bs_http
+
+SKILLS = Path(__file__).resolve().parents[2] / "plugins" / "brutal-scholar" / "skills"
+OWNED = ("idea-pipeline", "question-forge", "lit-review", "prior-work-search", "idea-brief", "idea-intake",
+         "idea-capture", "idea-manage", "idea-runner")
+
+
+def _skill(name):
+    return (SKILLS / name / "SKILL.md").read_text(encoding="utf-8")
+
+
+def _between(text, start, end=None):
+    i = text.index(start)
+    j = text.index(end, i + len(start)) if end else len(text)
+    return text[i:j]
+
+
+def _section(text, heading):
+    start = text.index(heading)
+    end = text.find("\n## ", start + len(heading))
+    return text[start:end if end > 0 else len(text)]
+
+
+def _budget():
+    return _between(_skill("idea-pipeline"), "### Budget the source searches", "### Pause rather")
+
+
+# -- 1. counting the way the command counts ----------------------------------------------------------------
+def test_the_cli_charges_a_reference_query_a_tenth_of_a_search():
+    assert bs_http.OPENALEX_FILTER_USD / bs_http.OPENALEX_SEARCH_USD == 0.1
+
+
+def test_the_pipeline_counts_refs_and_cites_as_a_tenth_and_get_and_fetch_as_nothing():
+    budget = _budget()
+    assert "counts as one source search" not in budget
+    assert "`sources refs` and `sources cites` spend 0.1 of a search each" in budget
+    assert "`sources get` and `sources fetch` spend nothing" in budget
+    assert "--source arxiv --source crossref --source core` spends none" in budget
+    allowance = _between(budget, "**The allowance**", "**Before the prior-work stage**")
+    assert "`refs`, `cites`, `get` and `fetch` calls are not counted against the allowance" in allowance
+
+
+def test_every_skill_counts_a_search_the_way_the_pipeline_does():
+    pws = _section(_skill("prior-work-search"), "## Step 4.")
+    assert "`refs` and `cites` spend 0.1 of a search each" in pws
+    assert "`get` and `fetch` spend none" in pws
+    forge = _between(_skill("question-forge"), "### The forge's searches", "### Resume")
+    assert "`refs` and `cites` spend a tenth of one each" in forge and "`get` and `fetch` spend none" in forge
+    step0 = _section(_skill("lit-review"), "## Step 0.")
+    assert "`sources get` and `sources fetch` spend none" in step0
+    for name in OWNED:
+        assert not re.search(r"(?i)(refs|cites)[^.\n]*counts? as one", _skill(name)), name
+
+
+def test_every_budget_field_a_skill_names_is_one_the_command_returns(cli):
+    code, out = cli("sources", "budget")                  # sends nothing
+    assert code == 0, out
+    report = out["data"]["openalex"]
+    row = next(r for r in out["data"]["sources"] if r["source"] == "openalex")
+    assert row["daily_searches_left"] == report["searches_left"]
+    named = set()
+    for name in OWNED:
+        named |= set(re.findall(r"data\.openalex\.([a-z_]+)", _skill(name)))
+        if "daily_searches_left" in _skill(name):
+            assert "daily_searches_left" in row
+    assert named >= {"searches_left", "remaining_usd", "search_units_used", "requests", "daily_cap"}
+    assert named <= set(report), named - set(report)
+
+
+def test_remaining_usd_is_explained_once():
+    said = [name for name in OWNED if "remaining_usd" in _skill(name)]
+    assert said == ["idea-pipeline"]
+    budget = _budget()
+    assert budget.count("remaining_usd") >= 2 and "Read `searches_left`" in budget
+
+
+def test_no_skill_counts_openalex_in_requests():
+    for name in OWNED:
+        text = _skill(name).replace("`data.openalex.requests`", "")
+        assert not re.search(r"OpenAlex requests|requests left", text), name
+
+
+def test_the_allowance_is_sources_search_calls_and_the_reserve_is_ten():
+    budget = _budget()
+    assert re.search(r"\| quick \| at most 6 \|", budget) and re.search(r"\| full \| at most 20 \|", budget)
+    assert "Every stage leaves 10 OpenAlex searches for other work" in budget
+    assert "scale the allowance down to `searches_left` minus 10" in budget
+    pws = _section(_skill("prior-work-search"), "## Step 4.")
+    assert "It counts every `sources search` call, whatever sources it asks" in pws
+    assert "Leave 10 of them for other work" in pws
+
+
+# -- 2. one gate for lit-review, kept in lit-review ---------------------------------------------------------
+def test_lit_review_keeps_the_one_gate_and_it_follows_from_what_the_review_spends():
+    step0 = _section(_skill("lit-review"), "## Step 0.")
+    gates = set(re.findall(r"(\d+) OpenAlex searches left", step0))
+    assert gates == {"30"}, gates
+    cap = int(re.search(r"at most (\d+) `sources search` calls", step0).group(1))
+    themes, queries = 6, 3
+    assert themes * queries <= cap == 20
+    reserve = int(re.search(r"Every stage leaves (\d+) OpenAlex searches", _budget()).group(1))
+    assert cap + reserve == 30
+    assert not re.search(r"\b40 OpenAlex|below 40|than 40", _skill("lit-review"))
+    assert "This gate is kept here and nowhere else" in step0
+
+
+def test_the_pipeline_cites_the_lit_review_gate_instead_of_a_number():
+    budget = _budget()
+    assert "(`brutal-scholar:lit-review`, Step 0)" in budget
+    assert not re.search(r"below (30|40)", budget)
+    assert "never check another number for them here" in budget
+    assert "lit-review" not in _between(budget, "**Before the prior-work stage**", "**The tournament**")
+
+
+def test_a_stage_that_pauses_for_the_budget_is_not_rerun_or_checkpointed():
+    pipeline = _skill("idea-pipeline")
+    step2 = _section(pipeline, "## Step 2.")
+    assert "If the stage paused for the source budget, that is expected: do not run it again" in step2
+    assert "Do not checkpoint it and do not run it again" in _budget()
+    assert "lit-review paused: <N> OpenAlex searches left, gate 30" in _skill("lit-review")
+    assert "forge paused: <N> OpenAlex searches left, gate <G>" in _skill("question-forge")
+
+
+# -- 3. the forge's rounds ------------------------------------------------------------------------------
+def _round_steps():
+    step2 = _section(_skill("question-forge"), "## Step 2.")
+    return re.findall(r"(?m)^(\d+)\. \*\*([^*]+)\.\*\*", step2)
+
+
+def test_every_forge_round_lists_all_six_steps_in_order():
+    assert _round_steps() == [("1", "Attack"), ("2", "Testability"), ("3", "Rule"), ("4", "Stop or go on"),
+                              ("5", "Revise"), ("6", "Search the revision")]
+    step2 = _section(_skill("question-forge"), "## Step 2.")
+    assert "attack, testability, rule, stop or go on, revise, search" in step2
+    assert "The next round then attacks the revision together with its own fresh search" in step2
+
+
+def test_the_forge_names_each_revision_file_and_its_reviser():
+    step2 = _section(_skill("question-forge"), "## Step 2.")
+    revise = step2[step2.index("5. **Revise.**"):step2.index("6. **Search the revision.**")]
+    assert revise.startswith("5. **Revise.** You rewrite the candidate")
+    assert "`forge/<cN>-r<R+1>/candidate.md`" in revise and "`forge/<cN>-r<R>/revision.md`" in revise
+    search = step2[step2.index("6. **Search the revision.**"):]
+    assert "input file `forge/<cN>-r<R+1>/candidate.md`" in search
+    assert "output file `forge/<cN>-r<R+1>/prior-work.md`" in search
+    assert "You, the caller (Claude running this stage)" in _skill("question-forge")
+
+
+def test_the_forge_keeps_its_stopping_rule_top_three_five_rounds_and_seats():
+    forge = _skill("question-forge")
+    step2 = _section(forge, "## Step 2.")
+    assert "no FATAL or MAJOR issue" in step2 and "names the closest work and how the candidate differs" in step2
+    assert "run up to 5 rounds" in step2 and "Take the first three candidates" in forge
+    for seat in ("`reviewer-2`", "`historian`", "`mathematician`", "`empiricist`", "`area-chair`"):
+        assert seat in step2, seat
+
+
+def test_the_forge_has_a_search_allowance_per_mode_within_the_pipelines():
+    forge = _between(_skill("question-forge"), "### The forge's searches", "### Resume")
+    assert "| each revision's search (step 6) | quick | at most 6 | 16 |" in forge
+    assert "| the final check on a defensible candidate | full | at most 20 | 30 |" in forge
+    budget = _budget()
+    assert "| quick | at most 6 |" in budget and "| full | at most 20 |" in budget
+    assert "The gate is the allowance plus the 10 searches every stage leaves for other work" in forge
+
+
+def test_the_best_candidate_so_far_has_a_tie_break():
+    step3 = _section(_skill("question-forge"), "## Step 3.")
+    best = step3[step3.index("**best candidate so far**"):]
+    order = [best.index(s) for s in ("fewest open FATAL", "fewest open MAJOR", "ranked highest in the tournament")]
+    assert order == sorted(order)
+
+
+def test_the_idea_skills_use_the_six_key_issue_schema_and_seats_never_search():
+    forge = _skill("question-forge")
+    assert "`location`, `claim`, `finding`, `severity`, `evidence` and `fix`" in forge
+    assert "Seats never run a `sources` command" in forge
+    assert "writes its JSON list of issues to the file" in forge
+    for name in OWNED:
+        assert "claim_or_location" not in _skill(name), name
+
+
+# -- 4. prior-work-search ---------------------------------------------------------------------------------
+def test_prior_work_search_takes_the_file_the_caller_names():
+    pws = _skill("prior-work-search")
+    callers = _section(pws, "## What the caller gives")
+    assert "The caller names the file to search for and the file to write" in callers
+    assert "`forge/<cN>-r<R>/candidate.md`" in callers and "`claims-ledger.md`" in callers
+    assert "`intake.md` in the idea folder" in callers
+    step1 = _section(pws, "## Step 1.")
+    assert "Read the input file the caller named" in step1 and "Read `intake.md`." not in step1
+
+
+def test_prior_work_search_defines_three_reading_levels():
+    pws = _skill("prior-work-search")
+    assert "## Step 7. Read the closest papers in full" not in pws
+    step7 = _section(pws, "## Step 7.")
+    for level in ("**read in full**", "**read in part**", "**abstract only**"):
+        assert level in step7
+    papers = _between(pws, "## Papers read", "## Limits of this search")
+    assert "read in full (" in papers and "read in part (" in papers and "abstract only (" in papers
+    assert "read in part with the matching passage in the part read" in _section(pws, "## Step 8.")
+
+
+def test_prior_work_search_finds_an_identifier_before_get_or_fetch():
+    step6 = _section(_skill("prior-work-search"), "## Step 6.")
+    assert "`refs`, `cites`, `get` and `fetch` take an identifier, never a title" in step6
+    assert "take the identifier from the `ids` of the result" in step6
+    lit = _skill("lit-review")
+    assert "It takes an identifier, never a title" in lit
+
+
+# -- 7. subagent calls, recorded and reported ---------------------------------------------------------------
+def test_the_pipeline_records_each_stages_subagent_calls():
+    step2 = _section(_skill("idea-pipeline"), "## Step 2.")
+    record = step2[step2.index("3. Record the subagent calls"):step2.index("4. Checkpoint the stage")]
+    assert "brutal-scholar idea calls <id> <stage> <count> --model <model> --json" in record
+    assert "retries and failed answers included" in record and "paused" in record
+
+
+def test_the_forge_run_alone_records_its_own_calls():
+    step5 = _section(_skill("question-forge"), "## Step 5.")
+    assert "brutal-scholar idea calls <id> forge <count> --model <model> --json" in step5
+
+
+def test_the_brief_reports_the_runs_subagent_calls_in_its_limits():
+    brief = _skill("idea-brief")
+    template = brief[brief.index("# Brief: <id>"):brief.index("Keep it to about one page")]
+    headings = re.findall(r"(?m)^## (.+)$", template)
+    assert "Limits of this run" in headings
+    limits = _between(template, "## Limits of this run", "## Files")
+    assert "Subagent calls" in limits and "calls_total" in limits
+    assert "`data.calls_total`" in _section(brief, "## Step 1.")
