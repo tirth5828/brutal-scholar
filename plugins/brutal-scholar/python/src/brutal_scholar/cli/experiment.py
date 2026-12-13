@@ -1,8 +1,15 @@
 """experiment add | list | show | set | schedule | ics. WORKSTREAM F owns this file.
 
+    experiment add <project> --title T [--supports X ...] [--depends ID ...] [--gpu TYPE:COUNT] [--hours H]
+                   [--memory-gb M] [--storage-gb S] [--start D] [--end D]
+    experiment list [--project SLUG] | show <id>
+    experiment set <id> [--status S] [--results PATH|none] [--start D|none] [--end D|none] [--depends ID ...|none]
+    experiment schedule <project>      dependency order, dates back from the deadline, totals, problems (exit 0)
+    experiment ics <project> [-o FILE]  the schedule as an RFC 5545 calendar file, all-day events, no network
+
 Plans and tracks only: it never launches, stops or watches a run.
 """
-from ._stub import actions, pending
+from ._stub import actions
 
 STATUSES = ("planned", "ready", "running", "done", "failed", "dropped")
 
@@ -40,4 +47,42 @@ def register(sub, common):
 
 
 def run(args, ctx):
-    pending("experiment", args.action)
+    from .. import experiments, projects
+    paths = ctx.paths()
+    action = args.action
+    if action == "add":
+        meta, notes = experiments.add(paths, args.project, title=args.title, supports=args.supports,
+                                      depends=args.depends, gpu=args.gpu, hours=args.hours, memory_gb=args.memory_gb,
+                                      storage_gb=args.storage_gb, start=args.start, end=args.end)
+        for n in notes:
+            ctx.warn(n)
+        return {"experiment": experiments.view(meta),
+                "path": str(experiments.exp_file(paths, meta["id"])).replace("\\", "/")}
+
+    if action == "list":
+        slug = projects.find_slug(paths, args.project) if args.project else None
+        rows = experiments.load_all(paths, project=slug, warn=ctx.warn)
+        return {"project": slug, "total": len(rows),
+                "experiments": [{"id": e["id"], "project": e["project"], "title": e["title"], "status": e["status"],
+                                 "status_source": e["status_source"], "depends_on": e["depends_on"],
+                                 "gpu": f"{e['compute']['gpu_type']}:{e['compute']['gpu_count']}"
+                                 if e["compute"]["gpu_type"] else None,
+                                 "hours": e["compute"]["hours"], "start": e["start"], "end": e["end"]} for e in rows]}
+
+    if action == "show":
+        meta, body = experiments.load(paths, args.id, warn=ctx.warn)
+        return {"experiment": experiments.view(meta, body),
+                "path": str(experiments.exp_file(paths, meta["id"])).replace("\\", "/")}
+
+    if action == "set":
+        meta, changes, notes = experiments.update(paths, args.id, status=args.status, results=args.results,
+                                                  start=args.start, end=args.end, depends=args.depends)
+        for n in notes:
+            ctx.warn(n)
+        return {"experiment": experiments.view(meta), "changes": changes}
+
+    if action == "schedule":
+        return experiments.schedule(paths, args.project, warn=ctx.warn)
+
+    # ics
+    return experiments.write_ics(paths, args.project, args.out, warn=ctx.warn)
