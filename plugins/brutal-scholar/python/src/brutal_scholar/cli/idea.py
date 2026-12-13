@@ -1,7 +1,24 @@
 """idea capture | inbox | intake | list | show | set | stage | next | similar | vocab | queue | morning.
-WORKSTREAM E owns this file. Ideas never leave the machine (ADR 0003).
+WORKSTREAM E owns this file. Ideas never leave the machine (ADR 0003): no action here makes a request.
+
+    idea capture <text|-> [--via chat|shortcut|email|remote]   one file in inbox/
+    idea inbox                                 seeds waiting: inbox/ plus the drop folder, in capture order
+    idea intake <inbox-file> | --text - [--mode full|quick]    idea-NNNN with seed.md verbatim
+    idea list [--state S]
+    idea show <id>                             meta, the next stage and the artifacts present
+    idea set <id> [--state S] [--revisit DATE] [--reason TEXT] [--project SLUG] [--mode full|quick]
+                  [--note TEXT] [--redo STAGE ...]
+    idea stage <id> <stage> --done             checkpoint (the stage's file must be written)
+    idea next <id>                             the next stage to run, or none
+    idea similar <id|-> [-k N]                 old ideas close to this one, dropped ones included
+    idea vocab [-n N]                          technical terms from own papers and references
+    idea queue                                 what waits, in capture order, and today's runs against the budget
+    idea morning [--date D]                    the facts for the morning brief
+
+The rules live in ideas.py. What these actions print is for the local session only: never
+copy it into anything that leaves the machine (the board, a mail, a notification).
 """
-from ._stub import actions, pending
+from ._stub import actions
 
 STATES = ("seed", "researched", "forged", "promoted", "parked", "dropped")
 STAGES = ("intake", "prior-work", "tournament", "forge", "lit-review", "brief")
@@ -17,6 +34,7 @@ def register(sub, common):
     it = s.add_parser("intake", parents=[common], help="turn an inbox seed into an idea")
     it.add_argument("file", nargs="?", help="the inbox file")
     it.add_argument("--text", help="the seed itself, or - for standard input")
+    it.add_argument("--mode", choices=("full", "quick"), default="full", help="how deep the pipeline goes")
     ls = s.add_parser("list", parents=[common])
     ls.add_argument("--state", choices=STATES)
     sh = s.add_parser("show", parents=[common])
@@ -28,6 +46,10 @@ def register(sub, common):
     se.add_argument("--reason", help="why, when dropping")
     se.add_argument("--project", help="link a project")
     se.add_argument("--mode", choices=("full", "quick"))
+    se.add_argument("--note", help="a line for the idea's notes, under today's date (evidence, a decision)")
+    se.add_argument("--redo", action="append", choices=STAGES, default=[],
+                    help="run this stage again: its checkpoint and every later one are cleared and their "
+                         "files set aside in old/ (repeatable)")
     sg = s.add_parser("stage", parents=[common], help="checkpoint a stage")
     sg.add_argument("id")
     sg.add_argument("stage", choices=STAGES)
@@ -44,5 +66,81 @@ def register(sub, common):
     mo.add_argument("--date", help="YYYY-MM-DD (default today)")
 
 
+def _stdin_text() -> str:
+    """Standard input as the bytes say, without newline translation; a byte order mark is dropped."""
+    import locale
+    import sys
+    buf = getattr(sys.stdin, "buffer", None)
+    if buf is None:
+        text = sys.stdin.read()
+    else:
+        raw = buf.read()
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            text = raw.decode(locale.getpreferredencoding(False) or "utf-8", "replace")
+    return text.lstrip("﻿")
+
+
+def _text(value):
+    return _stdin_text() if value == "-" else value
+
+
 def run(args, ctx):
-    pending("idea", args.action)
+    from .. import ideas
+    from ..config import load_config
+
+    paths = ctx.paths()
+    cfg = load_config(paths)
+    now = ideas.utc_now()
+    action = args.action
+
+    if action == "capture":
+        from datetime import datetime, timezone
+        return ideas.capture(paths, _text(args.text), args.via, datetime.now(timezone.utc))
+
+    if action == "inbox":
+        items = ideas.pending(paths, cfg, ctx.warn)
+        drop = ideas.drop_folder(paths, cfg)
+        return {"pending": [p.view() for p in items], "total": len(items),
+                "inbox": ideas.shown(paths.inbox), "drop_folder": ideas.shown(drop) if drop else None}
+
+    if action == "intake":
+        text = _text(args.text) if args.text is not None else None
+        return ideas.intake(paths, cfg, ref=args.file, text=text, mode=args.mode, now=now)
+
+    if action == "list":
+        every = ideas.iter_ideas(paths, ctx.warn)
+        counts = {s: sum(1 for i in every if i.state == s) for s in ideas.STATES}
+        shown = [ideas.summary(i) for i in every if not args.state or i.state == args.state]
+        return {"ideas": shown, "total": len(shown), "counts": counts}
+
+    if action == "show":
+        return ideas.show(ideas.load(paths, args.id))
+
+    if action == "set":
+        idea = ideas.load(paths, args.id)
+        return ideas.set_fields(paths, idea, state=args.state, revisit=args.revisit, reason=args.reason,
+                                project=args.project, mode=args.mode, note=args.note, redo_stages=args.redo,
+                                now=now, warn=ctx.warn)
+
+    if action == "stage":
+        return ideas.checkpoint(paths, ideas.load(paths, args.id), args.stage, now, ctx.warn)
+
+    if action == "next":
+        return ideas.next_info(ideas.load(paths, args.id))
+
+    if action == "similar":
+        if args.id == "-":
+            return ideas.similar(paths, cfg, text=_stdin_text(), k=args.k, warn=ctx.warn)
+        return ideas.similar(paths, cfg, ref=args.id, k=args.k, warn=ctx.warn)
+
+    if action == "vocab":
+        return ideas.vocab(paths, args.n)
+
+    if action == "queue":
+        return ideas.queue(paths, cfg, now, ctx.warn)
+
+    # morning
+    day = ideas.strict_day(args.date, "--date") if args.date else ideas.local_day(now)
+    return ideas.morning(paths, cfg, day, now, ctx.warn)
