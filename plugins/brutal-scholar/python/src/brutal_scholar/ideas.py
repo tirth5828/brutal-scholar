@@ -10,7 +10,7 @@ Layout in the data folder:
                                          and channel go into idea.md (`captured`, `captured_via`)
     ideas/idea-NNNN/<artifacts>          intake.md, prior-work.md, tournament.json + tournament.md,
                                          forge.md, lit-review.md + refs.bib, brief.md
-    ideas/idea-NNNN/old/<stamp>/         artifacts set aside by `idea set --redo`
+    ideas/idea-NNNN/old/<stamp>/         artifacts set aside by `idea set --redo`, with the stages' working files
     state/idea-runs.jsonl                one line per stage checkpoint; the daily budget counts intakes
     .cache/ideas.npz                     embeddings of ideas and waiting seeds for `idea similar` (rebuildable)
 
@@ -27,6 +27,10 @@ Nothing is deleted: a reopen keeps the old reason or date in the notes.
 
 Stages run in order (ORDER). A stage counts as done when it was checkpointed no earlier than
 every stage before it; one checkpointed before an earlier stage was redone is stale and runs again.
+
+Every time written into idea.md, an inbox file or the run log is local time with its offset
+(`stamp`); a note line's time is HH:MM with the offset. Times written as UTC by an earlier
+version still read: every comparison is between aware times.
 
 Ideas never leave the machine (ADR 0003). Nothing in this module makes a request, and the
 embeddings behind `similar` are computed locally and kept apart from the shared library index.
@@ -124,6 +128,21 @@ def iso(dt: datetime) -> str:
 def iso_exact(dt: datetime) -> str:
     """UTC, keeping fractions of a second: two seeds captured in the same second keep their order."""
     return dt.astimezone(timezone.utc).isoformat()
+
+
+def stamp(dt: datetime) -> str:
+    """How idea.md, the inbox files and the run log write a time: local time with its offset."""
+    return dt.astimezone().replace(microsecond=0).isoformat()
+
+
+def stamp_exact(dt: datetime) -> str:
+    """Local time with its offset, keeping fractions of a second (a capture time)."""
+    return dt.astimezone().isoformat()
+
+
+def clock(dt: datetime) -> str:
+    """A note line's time: HH:MM in local time with its offset, such as 14:37-05:00."""
+    return dt.astimezone().timetz().replace(second=0, microsecond=0).isoformat(timespec="minutes")
 
 
 def parse_time(value) -> datetime | None:
@@ -311,7 +330,7 @@ def iter_ideas(paths: DataPaths, warn: Warn = _quiet) -> list[Idea]:
 
 
 def save(idea: Idea, now: datetime) -> None:
-    idea.meta["updated"] = iso(now)
+    idea.meta["updated"] = stamp(now)
     write_record(idea.folder / "idea.md", _ordered(idea.meta), idea.body)
 
 
@@ -319,7 +338,7 @@ def add_note(body: str, now: datetime, text: str) -> str:
     """`body` with one dated line added: under today's `## YYYY-MM-DD` heading when it ends the body."""
     day = local_day(now).isoformat()
     lines = [ln.rstrip() for ln in str(text).replace("\r\n", "\n").strip().split("\n")]
-    line = f"- {now.astimezone().strftime('%H:%M')} " + "\n  ".join(lines)
+    line = f"- {clock(now)} " + "\n  ".join(lines)
     body = (body or "").rstrip()
     heads = _DATE_HEADING.findall(body)
     if heads and heads[-1] == day:
@@ -384,14 +403,14 @@ def checkpoint(paths: DataPaths, idea: Idea, stage: str, now: datetime, warn: Wa
                       code="ARTIFACT_MISSING")
     if stage not in ORDER[idea.mode]:
         warn(f"The {stage} stage is not part of {idea.mode} mode; it was recorded anyway.")
-    idea.stages[stage] = iso(now)
+    idea.stages[stage] = stamp(now)
     became = None
     if stage == "brief" and idea.state == "seed":      # a brief is what "researched" means
         idea.meta["state"] = became = "researched"
         idea.body = add_note(idea.body, now, "state seed -> researched (the brief is ready).")
     save(idea, now)
-    append_jsonl(paths.idea_runs, {"at": iso(now), "id": idea.id, "stage": stage, "mode": idea.mode})
-    return {"checkpointed": stage, "at": iso(now), "state_changed_to": became, **next_info(idea)}
+    append_jsonl(paths.idea_runs, {"at": stamp(now), "id": idea.id, "stage": stage, "mode": idea.mode})
+    return {"checkpointed": stage, "at": stamp(now), "state_changed_to": became, **next_info(idea)}
 
 
 def _claim_dir(parent: Path, name: str) -> Path:
@@ -489,18 +508,39 @@ def split_capture(raw: bytes) -> tuple[dict, bytes]:
     return meta, seed
 
 
+def _latest_capture(inbox: Path, prefix: str) -> datetime | None:
+    """The latest capture time among inbox files named for the same second."""
+    latest = None
+    try:
+        names = list(inbox.glob(f"{prefix}-*.md"))
+    except OSError:
+        return None
+    for f in names:
+        try:
+            meta, _ = split_capture(f.read_bytes())
+        except OSError:
+            continue
+        t = parse_time(meta.get("captured"))
+        if t is not None and (latest is None or t > latest):
+            latest = t
+    return latest
+
+
 def capture(paths: DataPaths, text: str, via: str, now: datetime) -> dict:
     """One file in inbox/: a two-line front matter, one blank line, then the seed exactly as given."""
     if text is None or not text.strip():
         raise UsageError("There is nothing to capture.", "Pass the seed as text, or - to read it from standard input.")
     if via not in CAPTURE_VIA:
         raise UsageError(f"{clean(via, 20)!r} is not a capture channel.", "Use one of: " + ", ".join(CAPTURE_VIA) + ".")
-    head = dump_record({"captured": iso_exact(now), "via": via}) + "\n"
-    stamp = now.astimezone().strftime("%Y%m%d-%H%M%S")
+    prefix = now.astimezone().strftime("%Y%m%d-%H%M%S")
+    latest = _latest_capture(paths.inbox, prefix)
+    if latest is not None and now <= latest:     # the clock ticks every 15.6 ms on Windows: keep the order
+        now = latest + timedelta(microseconds=1)
+    head = dump_record({"captured": stamp_exact(now), "via": via}) + "\n"
     for _ in range(64):
-        path = paths.inbox / f"{stamp}-{secrets.token_hex(2)}.md"
+        path = paths.inbox / f"{prefix}-{secrets.token_hex(2)}.md"
         if create_exclusive(path, head + text):
-            return {"file": path.name, "path": shown(path), "captured": iso(now), "via": via,
+            return {"file": path.name, "path": shown(path), "captured": stamp_exact(now), "via": via,
                     "bytes": len(text.encode("utf-8", "replace"))}
     raise BSError("No free name for the inbox file.", "Try the capture again.", code="INBOX_BUSY")
 
@@ -663,8 +703,8 @@ def intake(paths: DataPaths, cfg, *, ref: str | None = None, text: str | None = 
     try:
         idea_id, folder = _claim_folder(paths)
         _write_bytes_atomic(folder / "seed.md", seed)
-        meta = {"id": idea_id, "state": "seed", "mode": mode, "created": iso(now), "updated": iso(now),
-                "captured": iso_exact(captured), "captured_via": via, "projects": [], "revisit": None,
+        meta = {"id": idea_id, "state": "seed", "mode": mode, "created": stamp(now), "updated": stamp(now),
+                "captured": stamp_exact(captured), "captured_via": via, "projects": [], "revisit": None,
                 "drop_reason": None, "stages": {}}
         write_record(folder / "idea.md", meta, add_note("", now, origin + "."))
     except BaseException:
