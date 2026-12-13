@@ -14,10 +14,16 @@ validates them, and `build` turns them into package.md:
 A failed hard rule stops `build` unless the researcher overrides it, and the
 override is recorded in submission.json. Nothing here opens a submission system,
 and the draft is only ever looked at, never written.
+
+The upload paths in fields.json are untrusted (the skill wrote them after reading
+web pages). A file is looked at only when it sits inside the draft's folder, the
+submission folder or the draft's review folder; network (UNC), device and URL paths
+are refused from their text alone, before any filesystem call.
 """
 from __future__ import annotations
 
 import json
+import os
 import re
 import unicodedata
 from datetime import datetime
@@ -42,6 +48,15 @@ WHO_WRITES = {
 }
 _KEY = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 _SHOWN = 8          # failed rules named in an error message before "and N more"
+
+# Paths in fields.json come from a skill that read web pages: untrusted. On Windows, a stat of a
+# UNC path (\\host\share) makes the machine authenticate to that host and can leak the user's
+# NTLM hash, so such a path is refused from its text alone, before any filesystem call.
+_UNC = re.compile(r"^[\\/]{2}")                       # \\host, //host, \/host, \\?\, \\.\
+_NT_DEVICE = re.compile(r"^[\\/]\?\?[\\/]")          # \??\C:\x
+_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]+:")    # file:, http: (a drive letter has one character)
+_DRIVE = re.compile(r"^[A-Za-z]:")
+OUTSIDE = "outside the draft's folder; copy the file into the draft's folder"
 
 
 class NotReady(BSError):
@@ -119,6 +134,10 @@ def start(paths, draft: str, venue: str, year: int, track: str = "", now: dateti
 
 def find_folder(value: str, paths_fn) -> Path:
     """The submission folder named by `value`: as given, else under the data folder's reviews/ or root."""
+    why = _remote(value)
+    if why:
+        raise UsageError(f"The submission folder cannot be {why}.",
+                         "Use the folder `brutal-scholar submission start` returned, on this machine.")
     given = Path(value).expanduser()
     if (given / META).is_file():
         return given.resolve()
@@ -355,7 +374,63 @@ def _check_limits(entry: dict, text: str, items: list | None) -> None:
             entry["left"].append(f"under the minimum: {have} {unit}, the minimum is {lim['text']}")
 
 
-def _evaluate(req: dict, field: dict | None, base: Path) -> dict:
+def _remote(text: str) -> str | None:
+    """Why a path must never reach the filesystem (network, device, URL, control character), else None."""
+    if any(ord(ch) < 32 for ch in text):
+        return "a path with a control character in it"
+    if _UNC.match(text) or _NT_DEVICE.match(text):
+        return "a network (UNC) or device path"
+    if _SCHEME.match(text):
+        return "a URL, not a file on this machine"
+    return None
+
+
+def _inside(path: str, roots: list[str]) -> bool:
+    path = os.path.normcase(path)
+    for root in roots:
+        root = os.path.normcase(root)
+        try:
+            if os.path.commonpath([path, root]) == root:
+                return True
+        except ValueError:           # another drive, or one relative and one absolute
+            continue
+    return False
+
+
+def _upload(raw: str, base: Path, roots: list[str]) -> tuple[str | None, str | None]:
+    """(the file's real path, None), or (None, why it is refused).
+
+    Every check before `realpath` is on the text alone, so a refused path never reaches the
+    filesystem; `realpath` then catches a link inside the folder that points out of it.
+    """
+    why = _remote(raw)
+    if why:
+        return None, why + "; copy the file into the draft's folder"
+    if _DRIVE.match(raw):
+        if not re.match(r"^[A-Za-z]:[\\/]", raw):
+            return None, "a drive-relative path; give the full path"
+        if os.path.splitdrive(str(base))[0][:2].casefold() != raw[:2].casefold():
+            return None, "on another drive than the draft; copy the file into the draft's folder"
+    lexical = os.path.normpath(os.path.join(str(base), raw))
+    if _remote(lexical) or not _inside(lexical, roots):
+        return None, OUTSIDE
+    real = os.path.realpath(lexical)
+    if _remote(real) or not _inside(real, roots):
+        return None, OUTSIDE
+    return real, None
+
+
+def _roots(folder: Path, base: Path) -> list[str]:
+    """Where an upload may live: the draft's folder, the submission folder and the draft's review folder."""
+    roots = []
+    for place in (base, folder, folder.parent):
+        text = os.path.normpath(str(place))
+        if not _remote(text):
+            roots += [text, os.path.realpath(text)]
+    return list(dict.fromkeys(roots))
+
+
+def _evaluate(req: dict, field: dict | None, base: Path, roots: list[str]) -> dict:
     entry = {**req, "status": "unfilled", "paste": "", "answer": "", "files": [], "note": "",
              "partial": "", "counts": {}, "left": [], "unchecked": [], "over": False, "removed": 0}
     if field is None:
@@ -377,8 +452,12 @@ def _evaluate(req: dict, field: dict | None, base: Path) -> dict:
         names = value if isinstance(value, (list, tuple)) else [value]
         caps = [lim for lim in req["limits"] if lim["unit"] == "bytes" and "max" in lim]
         for name in (str(n).strip() for n in names if _has_value(n)):
-            path = Path(name).expanduser()
-            path = path if path.is_absolute() else base / path
+            real, why = _upload(name, base, roots)
+            if why:
+                entry["files"].append({"path": name, "exists": None, "size": None, "refused": why})
+                entry["left"].append(f"refused {name}: {why}")
+                continue
+            path = Path(real)
             info = {"path": str(path), "exists": path.is_file(), "size": None}
             if path.is_dir():
                 entry["left"].append(f"{path} is a folder; the submission takes a file (zip it)")
@@ -432,9 +511,10 @@ def _load(folder: Path) -> dict:
     if raw[CHECK] == []:
         problems.append(f"{CHECK} lists no rules: the submission checklist has not run")
     fields = _fields(raw[FIELDS], {r["id"] for r in reqs}, problems, warnings) if raw[FIELDS] is not None else {}
-    draft = Path(meta["draft"])
-    base = draft if draft.is_dir() else draft.parent
-    entries = [_evaluate(r, fields.get(r["id"]), base) for r in reqs]
+    draft = Path(str(meta["draft"]))
+    base = draft if not _remote(str(draft)) and draft.is_dir() else draft.parent
+    roots = _roots(folder, base)
+    entries = [_evaluate(r, fields.get(r["id"]), base, roots) for r in reqs]
     for e in entries:
         if e["removed"]:
             warnings.append(f"{e['id']}: {e['removed']} invisible or control characters were removed from the value")
@@ -454,7 +534,8 @@ def _counts(state: dict) -> dict:
     return {"requirements": len(entries), "ready": len(entries) - len(left),
             "left_required": sum(e["required"] for e in left), "left_optional": sum(not e["required"] for e in left),
             "over_limit": sum(e["over"] for e in entries),
-            "files_missing": sum(1 for e in entries for f in e["files"] if not f["exists"]),
+            "files_missing": sum(1 for e in entries for f in e["files"] if f["exists"] is False),
+            "files_refused": sum(1 for e in entries for f in e["files"] if f.get("refused")),
             "rules": {s: sum(r["status"] == s for r in rules) for s in ("pass", "fail", "unclear")}}
 
 
@@ -590,8 +671,11 @@ def _section(number: int, entry: dict) -> list[str]:
         if entry["files"]:
             lines.append("Upload:")
             for f in entry["files"]:
-                state = f"found, {_size(f['size'])}" if f["exists"] else "**not found**"
-                lines.append(f"- `{f['path']}`: {state}")
+                if f.get("refused"):
+                    state = f"**refused**, {_one_line(f['refused'], 300)}"
+                else:
+                    state = f"found, {_size(f['size'])}" if f["exists"] else "**not found**"
+                lines.append(f"- `{_one_line(f['path'], 400).replace('`', chr(39))}`: {state}")
             lines.append("")
     elif entry["kind"] == "checklist" and entry["status"] == "filled":
         lines += [f"Answer: **{_one_line(entry['answer'], 200) or 'none'}**", ""]
@@ -614,14 +698,15 @@ def render(state: dict, built: datetime, override: dict | None = None) -> str:
     draft = Path(meta["draft"])
     track = meta.get("track") or ""
     brief = meta.get("brief") or {}
+    brief_text = str(brief.get("path") or "")
+    brief_found = bool(brief_text) and not _remote(brief_text) and Path(brief_text).is_file()
     edition = f"{meta['venue']} {meta['year']}" + (f", track {track}" if track else "")
     sources = list(dict.fromkeys(s for s in [e["source"] for e in entries] + [r["source"] for r in rules] if s))
     lines = [f"# Submission package: {_one_line(draft.name, 200)} for {edition}", "",
              f"- Draft: `{draft}`",
              f"- Venue: `{meta['venue']}`, year {meta['year']}" + (f", track `{track}`" if track else ", no track"),
              f"- Built: {built.isoformat(timespec='seconds')}",
-             f"- Venue brief: `{brief.get('path', 'not recorded')}`"
-             + (" (found)" if Path(str(brief.get("path", ""))).is_file() else " (not found)"),
+             f"- Venue brief: `{brief_text or 'not recorded'}`" + (" (found)" if brief_found else " (not found)"),
              f"- Folder: `{state['folder']}`",
              "- Sources:" if sources else "- Sources: none given"]
     lines += [f"  - {_link(s)}" for s in sources]
