@@ -17,13 +17,14 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import unicodedata
 from datetime import date, datetime, timezone
 from pathlib import Path
 
 from .errors import BSError, NotFound, UsageError
 from .fsutil import append_jsonl, read_text
 from .records import BadRecord, read_record, slug, split_front_matter, write_record
-from .safety import clean
+from .safety import _INVISIBLE, clean
 
 SEND_KINDS = ("mail", "reply", "invite")
 DOC_KINDS = ("meeting", "digest", "draft")
@@ -34,8 +35,15 @@ _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 _IDEA_ID = re.compile(r"\bidea-\d{4,}\b")
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _THREAD = re.compile(r"^[A-Za-z0-9_.:@=+-]{1,200}$")
-_EMAIL = re.compile(r"^[^@\s<>,;\"]+@[^@\s<>,;\"]+$")
-_RULE = "-" * 60
+# One address: local@domain.tld, or Name <local@domain.tld>. A display name holds no @, <, >, comma or
+# semicolon, so one entry can neither hide a second recipient nor show one address while using another.
+_ADDR = r"[^\s@<>,;\"()\[\]\\]+@[^\s@<>,;\"()\[\]\\]+\.[^\s@<>,;\"()\[\]\\]+"
+_EMAIL = re.compile(rf"^{_ADDR}$")
+_NAMED = re.compile(rf"^[^<>@,;]+?\s*<{_ADDR}>$")
+# Characters that would let a field show one thing and send another: control characters (line breaks
+# included), format characters (zero-width, bidi overrides and isolates), line and paragraph separators.
+_HIDDEN_CATEGORIES = ("Cc", "Cf", "Cs", "Zl", "Zp")
+_BIDI = re.compile("[‪-‮⁦-⁩]")
 
 # Fields a send record may carry. Anything else (a body, a snippet) is not logged.
 _SEND_FIELDS = ("kind", "account", "to", "cc", "bcc", "subject", "content_sha256", "confirmed",
@@ -120,6 +128,40 @@ def _refuse(code: str, message: str, fix: str):
     raise SendRefused(message, fix, code=code)
 
 
+def _hidden(text: str, newlines: bool = False) -> str | None:
+    """The first character that would make a text show one thing and send another, or None.
+
+    A header field allows none of them. A body allows line breaks and tabs, and the joiners some
+    scripts and emoji need, but no other control character, no bidi override or isolate and no
+    line or paragraph separator.
+    """
+    for ch in text:
+        if newlines:
+            if ch in "\n\t":
+                continue
+            if _BIDI.match(ch) or unicodedata.category(ch) in ("Cc", "Cs", "Zl", "Zp"):
+                return ch
+        elif unicodedata.category(ch) in _HIDDEN_CATEGORIES or _INVISIBLE.match(ch):
+            return ch
+    return None
+
+
+def _refuse_hidden(field: str, ch: str, header: bool = True):
+    what = "a line break" if ch in "\r\n" else f"a hidden or control character (U+{ord(ch):04X})"
+    _refuse("UNSAFE_TEXT", f"`{field}` contains {what}.",
+            ("Each header is one visible line. " if header else "")
+            + "Remove the character, build the card again, show it and ask again. Never strip it quietly.")
+
+
+def _one_line(value, field: str) -> str:
+    """A header value: one visible line, checked before anything is trimmed."""
+    text = "" if value is None else str(value)
+    ch = _hidden(text)
+    if ch is not None:
+        _refuse_hidden(field, ch)
+    return text.strip()
+
+
 def _addresses(value, field: str) -> list[str]:
     if value is None or value == "":
         return []
@@ -130,14 +172,21 @@ def _addresses(value, field: str) -> list[str]:
                 f'Give `{field}` as a list, e.g. ["ada@lab.org"].')
     out = []
     for item in value:
-        text = str(item or "").strip()
+        text = _one_line(item, field)
         if not text:
             continue
-        if "@" not in text or "\n" in text or len(text) > 320:
-            _refuse("BAD_SEND_RECORD", f"{clean(text, 80)!r} in `{field}` is not an address.",
-                    "Give each recipient as name@domain or Name <name@domain>.")
-        out.append(text)
+        out.append(_one_address(text, field))
     return out
+
+
+def _one_address(text: str, field: str) -> str:
+    if "," in text or ";" in text:
+        _refuse("BAD_SEND_RECORD", f"{clean(text, 80)!r} in `{field}` holds more than one address.",
+                f"Give one address per entry: [\"ada@lab.org\", \"bo@lab.org\"].")
+    if len(text) > 320 or not (_EMAIL.match(text) or _NAMED.match(text)):
+        _refuse("BAD_SEND_RECORD", f"{clean(text, 80)!r} in `{field}` is not one address.",
+                "Give each as name@domain.org or Name <name@domain.org>, with no @ in the name.")
+    return text
 
 
 def _str_list(value, field: str) -> list[str]:
@@ -147,16 +196,16 @@ def _str_list(value, field: str) -> list[str]:
         value = [value]
     if not isinstance(value, list) or not all(isinstance(v, (str, int)) for v in value):
         _refuse("BAD_SEND_RECORD", f"`{field}` is not a list of names.", f"Give `{field}` as a list of strings.")
-    return [str(v).strip() for v in value if str(v).strip()]
+    return [s for s in (_one_line(v, field) for v in value) if s]
 
 
 def _require_account(value) -> str:
-    account = str(value or "").strip()
+    account = _one_line(value, "account")
     if not account:
         _refuse("NO_ACCOUNT", "The record names no sending account.",
                 "Show the sending account (the connected Gmail or Calendar address) with the content, "
                 "get the yes, and put it in `account`.")
-    return account
+    return _one_address(account, "account")
 
 
 def _require_recipients(to, cc, bcc) -> None:
@@ -172,7 +221,7 @@ def _check_kind(kind) -> str:
     return kind
 
 
-def _scalars(value, field: str, dropped: list[str]) -> dict:
+def _scalars(value, field: str, dropped: list[str], one_line: bool = False) -> dict:
     """Keep only short scalar values (ids, links, statuses); never a body or a nested copy of the message."""
     if value is None:
         return {}
@@ -184,7 +233,7 @@ def _scalars(value, field: str, dropped: list[str]) -> dict:
         if isinstance(v, bool) or isinstance(v, (int, float)) or v is None:
             out[str(key)[:60]] = v
         elif isinstance(v, str) and len(v) <= _SCALAR_MAX:
-            out[str(key)[:60]] = v
+            out[str(key)[:60]] = _one_line(v, f"{field}.{key}") if one_line else v
         else:
             dropped.append(f"{field}.{key}")
     return out
@@ -195,21 +244,22 @@ def message_fields(message: dict) -> dict:
     if not isinstance(message, dict):
         _refuse("BAD_SEND_RECORD", "The message is not a JSON object.", "Pass one JSON object, as the skill shows.")
     kind = _check_kind(message.get("kind"))
+    body = normalize_text(message.get("body") or "")
+    ch = _hidden(body, newlines=True)
+    if ch is not None:
+        _refuse_hidden("body", ch, header=False)
     m = {"kind": kind, "account": _require_account(message.get("account")),
          "to": _addresses(message.get("to"), "to"), "cc": _addresses(message.get("cc"), "cc"),
-         "bcc": _addresses(message.get("bcc"), "bcc"), "subject": str(message.get("subject") or "").strip(),
-         "body": normalize_text(message.get("body") or ""),
-         "attachments": _str_list(message.get("attachments"), "attachments")}
+         "bcc": _addresses(message.get("bcc"), "bcc"), "subject": _one_line(message.get("subject"), "subject"),
+         "body": body, "attachments": _str_list(message.get("attachments"), "attachments")}
     _require_recipients(m["to"], m["cc"], m["bcc"])
-    if "\n" in m["subject"]:
-        _refuse("BAD_SEND_RECORD", "The subject has a line break.", "Put the subject on one line.")
     if kind == "reply":
-        m["thread_id"] = str(message.get("thread_id") or "").strip()
+        m["thread_id"] = _one_line(message.get("thread_id"), "thread_id")
         if not m["thread_id"]:
             _refuse("BAD_SEND_RECORD", "A reply names no thread.", "Put the thread's id in `thread_id`.")
     if kind == "invite":
         event = message.get("event") if isinstance(message.get("event"), dict) else {}
-        m["event"] = {k: str(event.get(k) or "").strip() for k in ("start", "end", "timezone", "location")}
+        m["event"] = {k: _one_line(event.get(k), f"event.{k}") for k in ("start", "end", "timezone", "location")}
         if not (m["event"]["start"] and m["event"]["end"]):
             _refuse("BAD_SEND_RECORD", "An invite needs a start and an end.",
                     "Put `event: {start, end, timezone}` in the message.")
@@ -220,14 +270,25 @@ def message_fields(message: dict) -> dict:
     return m
 
 
+def _count(n: int, word: str) -> str:
+    return f"{n} {word}{'' if n == 1 else 's'}"
+
+
 def render_card(message: dict) -> str:
-    """The exact text shown to the researcher before a yes. Its hash is what the log checks."""
+    """The exact text shown to the researcher before a yes. Its hash is what the log checks.
+
+    Every header is one checked line, the counts come first, and the body follows a fixed separator
+    line that states how many lines it has, so neither a header value nor the body can pose as a header.
+    """
     m = message_fields(message)
     kind = m["kind"]
     none = "(none)"
-    lines = [f"Send: {kind}", f"From: {m['account']}"]
-    lines.append(f"{'Attendees' if kind == 'invite' else 'To'}: {', '.join(m['to']) or none}")
-    lines.append(f"Cc: {', '.join(m['cc']) or none}")
+    everyone = m["to"] + m["cc"] + m["bcc"]
+    lines = [f"Send: {kind}", f"From: {m['account']}",
+             f"{_count(len(everyone), 'recipient')}: {', '.join(everyone)}",
+             f"{_count(len(m['attachments']), 'attachment')}: {', '.join(m['attachments']) or none}",
+             f"{'Attendees' if kind == 'invite' else 'To'}: {', '.join(m['to']) or none}",
+             f"Cc: {', '.join(m['cc']) or none}"]
     if m["bcc"]:
         lines.append(f"Bcc: {', '.join(m['bcc'])}")
     if kind == "reply":
@@ -237,8 +298,10 @@ def render_card(message: dict) -> str:
         ev = m["event"]
         lines += [f"Starts: {ev['start']}", f"Ends: {ev['end']}", f"Time zone: {ev['timezone'] or none}",
                   f"Location: {ev['location'] or none}"]
-    lines.append(f"Attachments: {', '.join(m['attachments']) or none}")
-    lines += [_RULE, m["body"] if m["body"] else none]
+    body = m["body"].split("\n") if m["body"] else []
+    lines.append(f"==== {_count(len(body), 'line')} of body follow. Every header is above this line. ====")
+    lines += body or [none]
+    lines.append("==== End of body. ====")
     return "\n".join(lines)
 
 
@@ -286,7 +349,7 @@ def validate_send(record: dict) -> tuple[dict, list[str]]:
     out = {"kind": kind, "account": account, "to": to, "cc": cc}
     if bcc:
         out["bcc"] = bcc
-    out["subject"] = str(record.get("subject") or "").strip()
+    out["subject"] = _one_line(record.get("subject"), "subject")
     out["content_sha256"] = content
     out["confirmed"] = {"at": at, "by": "researcher", "shown_sha256": shown}
     out["connector_result"] = _scalars(record.get("connector_result"), "connector_result", dropped)
@@ -296,11 +359,11 @@ def validate_send(record: dict) -> tuple[dict, list[str]]:
     if attachments:
         out["attachments"] = attachments
     for key in ("thread_id", "project", "team"):
-        value = str(record.get(key) or "").strip()
+        value = _one_line(record.get(key), key)
         if value:
             out[key] = value[:_SCALAR_MAX]
     if record.get("event") is not None:
-        out["event"] = _scalars(record.get("event"), "event", dropped)
+        out["event"] = _scalars(record.get("event"), "event", dropped, one_line=True)
     return out, dropped
 
 

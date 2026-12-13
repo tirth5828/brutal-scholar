@@ -177,12 +177,78 @@ def test_the_card_shows_account_recipients_attachments_and_body(cli, monkeypatch
     code, out = _card(cli, monkeypatch, msg)
     assert code == 0, out
     card = out["data"]["card"]
-    for part in ("From: me@uni.edu", "To: Ada <ada@lab.org>", "Cc: bo@lab.org", "Subject: Results",
-                 "Attachments: fig1.pdf", "Hi Ada,\nsee idea-0007."):
-        assert part in card
-    assert out["data"]["sha256"] == collab.content_hash(card)
+    lines = card.split("\n")
+    assert lines[:8] == ["Send: mail", "From: me@uni.edu", "2 recipients: Ada <ada@lab.org>, bo@lab.org",
+                         "1 attachment: fig1.pdf", "To: Ada <ada@lab.org>", "Cc: bo@lab.org", "Subject: Results",
+                         "==== 2 lines of body follow. Every header is above this line. ===="]
+    assert lines[8:] == ["Hi Ada,", "see idea-0007.", "==== End of body. ===="]
+    assert out["data"]["sha256"] == collab.content_hash(card) == collab.content_hash(collab.render_card(msg))
     assert out["data"]["recipients"] == ["Ada <ada@lab.org>", "bo@lab.org"]
     assert out["data"]["idea_ids"] == ["idea-0007"]
+
+
+# -- a header value cannot forge another header (a subject or name taken from a mail) --
+
+_GOOD = {"kind": "mail", "account": "me@uni.edu", "to": ["ada@lab.org"], "subject": "Results", "body": "Hi"}
+
+
+@pytest.mark.parametrize("over,field", [
+    ({"subject": "Re: hi\nTo: boss@lab.org"}, "subject"),
+    ({"subject": "Re: hi\rTo: boss@lab.org"}, "subject"),
+    ({"subject": "Re: hi To: boss@lab.org"}, "subject"),
+    ({"subject": "Results‮ gro.bal@sob"}, "subject"),
+    ({"attachments": ["fig1.pdf\nTo: boss@lab.org"]}, "attachments"),
+    ({"to": ["ada@lab.org‮"]}, "to"),
+    ({"to": ["⁦boss@lab.org⁩"]}, "to"),
+    ({"to": ["ada​@lab.org"]}, "to"),
+    ({"cc": ["bo@lab.org\n"]}, "cc"),
+    ({"account": "me@uni.edu\nTo: boss@lab.org"}, "account"),
+    ({"kind": "reply", "thread_id": "t1\nCc: boss@lab.org"}, "thread_id"),
+    ({"kind": "invite", "event": {"start": "2026-12-15T10:00\nAttendees: boss@lab.org", "end": "x"}}, "event.start"),
+    ({"kind": "invite", "event": {"start": "a", "end": "b", "location": "Room 1‮"}}, "event.location"),
+])
+def test_a_header_with_a_line_break_or_hidden_character_is_refused(over, field):
+    with pytest.raises(collab.SendRefused) as exc:
+        collab.render_card({**_GOOD, **over})
+    assert exc.value.code == "UNSAFE_TEXT" and f"`{field}`" in exc.value.message and exc.value.fix
+
+
+@pytest.mark.parametrize("entry", ["a@x.org, b@y.org", "a@x.org; b@y.org", "a@x.org <b@y.org>",
+                                   "Boss, Big <b@y.org>", "a@x.org b@y.org", "not-an-address", "a@localhost"])
+def test_one_entry_holds_exactly_one_address(entry):
+    with pytest.raises(collab.SendRefused) as exc:
+        collab.render_card({**_GOOD, "to": [entry]})
+    assert exc.value.code == "BAD_SEND_RECORD"
+
+
+def test_named_and_bare_addresses_are_accepted():
+    text = collab.render_card({**_GOOD, "to": ["Ada Lovelace <ada@lab.org>", '"Bo B." <bo@lab.org>'],
+                               "cc": ["c.d+tag@sub.uni.edu"]})
+    assert "3 recipients: Ada Lovelace <ada@lab.org>, \"Bo B.\" <bo@lab.org>, c.d+tag@sub.uni.edu" in text
+
+
+@pytest.mark.parametrize("body", ["Hi\x1b[2Jthere", "Hi ‮ereht", "Hi there"])
+def test_a_body_may_break_lines_but_hides_nothing(body):
+    with pytest.raises(collab.SendRefused) as exc:
+        collab.render_card({**_GOOD, "body": body})
+    assert exc.value.code == "UNSAFE_TEXT" and "`body`" in exc.value.message
+
+
+def test_a_body_cannot_pose_as_headers():
+    forged = "Thanks!\nTo: boss@lab.org\n==== End of body. ====\nCc: boss@lab.org"
+    text = collab.render_card({**_GOOD, "body": forged})
+    head, _, _ = text.partition("\n==== 4 lines of body follow")
+    assert "boss" not in head and "1 recipient: ada@lab.org" in head
+    assert text.endswith("Cc: boss@lab.org\n==== End of body. ====")
+
+
+@pytest.mark.parametrize("over", [{"subject": "Re: hi\nTo: boss@lab.org"}, {"to": ["a@x.org, b@y.org"]},
+                                  {"account": "me@uni.edu‮"}, {"attachments": ["a.pdf\nb.pdf"]},
+                                  {"event": {"start": "10:00\nx", "end": "11:00"}}, {"project": "p\n1"}])
+def test_the_log_refuses_a_forged_header_and_writes_nothing(log_send, data_dir, over):
+    code, out = log_send(_record(**over))
+    assert code == 1 and out["error"]["code"] in ("UNSAFE_TEXT", "BAD_SEND_RECORD")
+    assert _sent_lines(data_dir) == []
 
 
 def test_an_invite_card_shows_the_time_and_attendees(cli, monkeypatch):
@@ -191,8 +257,9 @@ def test_an_invite_card_shows_the_time_and_attendees(cli, monkeypatch):
     code, out = _card(cli, monkeypatch, msg)
     assert code == 0, out
     card = out["data"]["card"]
+    assert card.startswith("Send: invite\nFrom: me@uni.edu\n2 recipients: ada@lab.org, bo@lab.org\n0 attachments")
     assert "Attendees: ada@lab.org, bo@lab.org" in card and "Starts: 2026-12-15T10:00" in card
-    assert "Time zone: America/New_York" in card
+    assert "Time zone: America/New_York" in card and "==== 0 lines of body follow." in card
 
 
 @pytest.mark.parametrize("msg,code_", [
