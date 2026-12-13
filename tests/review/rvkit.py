@@ -188,3 +188,34 @@ def latex_project(root: Path, *, main_name: str = "main.tex", extra_main: str = 
     if bib is not None:
         (root / "refs.bib").write_text(bib, encoding="utf-8", newline="\n")
     return root / main_name
+
+
+def form_pdf(path: Path, *, form_text: str, form_ops: str, page_text: str = "Visible text on the page") -> Path:
+    """A one-page PDF whose page paints a form XObject (as LaTeX does for an included PDF figure).
+    `form_ops` are the operators set before the form's text, e.g. "1 1 1 rg" for white."""
+    from pypdf import PdfWriter
+    from pypdf.generic import ArrayObject, DecodedStreamObject, DictionaryObject, FloatObject, NameObject
+
+    w = PdfWriter()
+    page = w.add_blank_page(612, 792)
+    font = w._add_object(DictionaryObject({NameObject("/Type"): NameObject("/Font"),
+                                          NameObject("/Subtype"): NameObject("/Type1"),
+                                          NameObject("/BaseFont"): NameObject("/Helvetica")}))
+    fonts = DictionaryObject({NameObject("/F1"): font})
+    form = DecodedStreamObject()
+    form.update({NameObject("/Type"): NameObject("/XObject"), NameObject("/Subtype"): NameObject("/Form"),
+                 NameObject("/BBox"): ArrayObject([FloatObject(v) for v in (0, 0, 612, 792)]),
+                 NameObject("/Resources"): DictionaryObject({NameObject("/Font"): fonts})})
+    form.set_data(f"BT /F1 10 Tf {form_ops} 72 600 Td ({form_text}) Tj ET".encode("latin-1"))
+    form_ref = w._add_object(form)
+    page[NameObject("/Resources")] = DictionaryObject({NameObject("/Font"): fonts,
+                                                       NameObject("/XObject"): DictionaryObject(
+                                                           {NameObject("/Fm1"): form_ref})})
+    contents = DecodedStreamObject()
+    contents.set_data(f"BT /F1 11 Tf 72 720 Td ({page_text}) Tj ET q 1 0 0 1 0 0 cm /Fm1 Do Q".encode("latin-1"))
+    page[NameObject("/Contents")] = w._add_object(contents)
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "wb") as fh:
+        w.write(fh)
+    return path
