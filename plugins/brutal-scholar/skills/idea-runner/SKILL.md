@@ -108,12 +108,12 @@ In PowerShell, as the user (no administrator needed):
 $script = Join-Path $env:USERPROFILE ".brutal-scholar\idea-runner.ps1"
 $action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$script`""
 $atLogon = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
-$hourly = New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Hours 1)
+$hourly = New-ScheduledTaskTrigger -Once -At (Get-Date).Date.AddHours((Get-Date).Hour + 1) -RepetitionInterval (New-TimeSpan -Hours 1)
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 8)
 Register-ScheduledTask -TaskName "brutal-scholar-idea-runner" -Action $action -Trigger $atLogon, $hourly -Settings $settings -Description "Researches captured ideas with Claude Code under the daily budget. Set up by the brutal-scholar:idea-runner skill."
 ```
 
-- `-StartWhenAvailable` starts a run missed while the laptop slept as soon as it wakes. The task never wakes the computer.
+- The first hourly run is at the next full hour, then every hour. `-StartWhenAvailable` starts a run missed while the laptop slept as soon as it wakes. The task never wakes the computer.
 - It runs only while the user is logged on, so Claude's sign-in is available. `-MultipleInstances IgnoreNew` keeps two runs from overlapping.
 - A console window may flash for a moment when it starts.
 
