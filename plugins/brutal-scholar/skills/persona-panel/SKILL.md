@@ -74,6 +74,8 @@ Files you may read:
 Answer in the output format your instructions give for this task, ending with one fenced json block.
 ```
 
+The area chair gets the same prompt with `Task: pool`, `Task: rule` or `Task: explain`, and its answer ends with a fenced `json` block (pool) or a fenced `markdown` block (rule, explain).
+
 ## Step 3. Check every answer
 
 Take the last fenced `json` block of the answer (for the area chair's ruling and explanation, the last fenced `markdown` block). It must parse, and every element must fit its task:

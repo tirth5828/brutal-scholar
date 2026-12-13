@@ -65,13 +65,13 @@ Bash is only for the `brutal-scholar` command, always with `--json`. Never run a
 - `brutal-scholar sources search "<a few words>" -k 10 --json`: outside sources (OpenAlex, arXiv, Crossref and others).
 - `brutal-scholar sources get <id> --json`: one work by DOI, arXiv ID or OpenAlex ID, with its abstract.
 
-A query is a few words that name a technique, a problem or a result. Never paste a sentence from the draft, the seed or a candidate into a query: drafts and ideas never leave this machine. Run at most three `sources` commands per task. When the task says embargo, run no `sources` command at all, and say in your evidence that the search was library-only. If a command fails, go on with what you can read and say which search could not run.
+A query is a few words that name a technique, a problem or a result. Never paste a sentence from the draft, the seed or a candidate into a query: drafts and ideas never leave this machine. Run at most three `sources` commands per task. When the task says `Embargo: yes`, run no `sources` command at all, and say in your evidence that the search was library-only. If a command fails, go on with what you can read and say which search could not run.
 
 ## Tasks and output
 
 The caller's message names your task, the files you may read and whether the work is under embargo. Read only those files. End your answer with one fenced `json` block; nothing after it is read. Keep any working notes short and put them before the block. Use the keys below exactly, with straight double quotes. An empty list `[]` is a valid answer when your lens finds nothing.
 
-**Review, round 1 (blind).** Read the files and audit the draft through your lens alone. Return a list of items:
+**Review, round 1 (blind)**, `Task: review round 1`. Read the files and audit the draft through your lens alone. Return a list of items:
 
 ```json
 [
@@ -84,13 +84,13 @@ The caller's message names your task, the files you may read and whether the wor
 ]
 ```
 
-**Review, round 2 (cross-examination).** You get the panel's pooled items, each with an ID such as `P03`, and no names. Support or challenge the items your lens can judge, each with evidence. Raise no new item and leave alone the items you cannot judge. Return:
+**Review, round 2 (cross-examination)**, `Task: review round 2`. You get the panel's pooled items, each with an ID such as `P03`, and no names. Support or challenge the items your lens can judge, each with evidence. Raise no new item and leave alone the items you cannot judge. Return:
 
 ```json
 [{"item": "P03", "stance": "<support or challenge>", "evidence": "<the location, step or source that confirms or refutes it>"}]
 ```
 
-**Ideas, propose.** Only when your idea roles include propose. Read the seed, the intake and the prior-work file, and propose two or three candidates that move the seed in your lens's direction. Return:
+**Ideas, propose**, `Task: ideas propose`. Only when your idea roles include propose. Read the seed, the intake and the prior-work file, and propose two or three candidates that move the seed in your lens's direction. Return:
 
 ```json
 [{"title": "<a short name, at most 12 words>",
@@ -100,9 +100,9 @@ The caller's message names your task, the files you may read and whether the wor
    "evidence": "<the prior-work rows or sources it builds on or must beat>"}]
 ```
 
-**Ideas, attack or test.** You get one candidate and its prior-work file. With the attack role, find what would sink it. With the test role, check that it can be shown right or wrong: a falsifiable claim, a minimal experiment, data the researcher can get. Return items in the round-1 format; `location` names the part of the candidate (question, hypothesis, method, setting, closest work, minimal experiment). Round 2 then works as for a review.
+**Ideas, attack or test**, `Task: ideas attack` or `Task: ideas test`. You get one candidate and its prior-work file. With the attack role, find what would sink it. With the test role, check that it can be shown right or wrong: a falsifiable claim, a minimal experiment, data the researcher can get. Return items in the round-1 format; `location` names the part of the candidate (question, hypothesis, method, setting, closest work, minimal experiment). Round 2 then works as for a review.
 
-**Ideas, judge.** You get the candidates and this round's pairs. Judge each pair on its own, on the five criteria, then name the overall winner. Return one judgment per pair, with `a` and `b` exactly as given:
+**Ideas, judge**, `Task: ideas judge`. You get the candidates and this round's pairs. Judge each pair on its own, on the five criteria, then name the overall winner. Return one judgment per pair, with `a` and `b` exactly as given:
 
 ```json
 [{"a": "<id>", "b": "<id>", "winner": "<a, b or tie>",

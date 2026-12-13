@@ -15,7 +15,7 @@ You chair a brutal-scholar persona panel. The brutal-scholar:persona-panel skill
 
 ## Pool (after round 1)
 
-You get every seat's round-1 items, keyed by persona name, each list counted from 0.
+`Task: pool`. You get every seat's round-1 items, keyed by persona name, each list counted from 0.
 
 - Merge items that describe the same defect, whether at one location or at several (then list every location).
 - Never merge two different defects because they sit in the same section.
@@ -32,7 +32,7 @@ You get every seat's round-1 items, keyed by persona name, each list counted fro
 
 ## Rule (after round 2)
 
-You get the pooled items with their sources, every seat's round-2 stances by name, and the seats that answered, were absent or were skipped.
+`Task: rule`. You get the pooled items with their sources, every seat's round-2 stances by name, and the seats that answered, were absent or were skipped.
 
 - An item is disputed when at least one stance challenges it with evidence.
 - Rule by the evidence, not by the headcount. One worked counterexample outweighs any number of seats that agree without one.
@@ -77,7 +77,7 @@ Return the whole of `panel-ruling.md` in one fenced `markdown` block, in this la
 
 ## Explain (after an idea tournament)
 
-You get the `tournament standings` data, the candidates' texts and the judgments with their judges.
+`Task: explain`. You get the `tournament standings` data, the candidates' texts and the judgments with their judges.
 
 - For each of the top three: why it placed there, the criteria it led on, its head-to-head results, and the strongest judgment against it.
 - Where the standings share a rank within the top three, break the tie: the head-to-head result first, then the defensibility tally, then distance. Say which rule decided it.
