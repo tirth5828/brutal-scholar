@@ -10,7 +10,9 @@ is the only code that opens a connection. It is anonymous by construction:
 It paces each host across processes through a locked state file (so five separate
 command runs in a row still keep arXiv to one request per 3.1 s), retries with
 backoff, honours Retry-After, caches answers on disk for a day, keeps the OpenAlex
-daily budget, and writes one line per real request to the outbound log.
+daily budget, and writes one line per real request to the outbound log. A backoff,
+Retry-After or rest that one process records also holds back the requests other
+processes booked before it and are still waiting to send (the host's `epoch`).
 It never raises on a network failure: it returns a response with status 0.
 
 `ReplayTransport` serves recorded responses in tests. `RecordingTransport` wraps a
@@ -112,6 +114,7 @@ CACHE_TTL = 24 * 3600.0                          # arXiv asks for at most one id
 CACHEABLE = (200, 404)
 CACHE_MAX_BODY = 8_000_000
 MAX_QUEUE = 300.0                                # a damaged state file can never park a request for longer
+MAX_REBOOK = 10                                  # new bookings after other processes' refusals, per attempt
 
 # OpenAlex gives every IP $0.10 a day: a search costs $0.001, a filter $0.0001, an ID lookup nothing.
 OPENALEX_SEARCH_USD = 0.001
@@ -362,19 +365,26 @@ def refusal(url: str) -> str | None:
 class _Lock:
     """A lock file made with O_EXCL: it works on Windows and across processes.
 
-    A lock older than `stale` seconds belongs to a process that died, and is broken.
+    A lock older than `stale` seconds belongs to a process that died, and is broken. A
+    transport that waited `stale + patience` seconds goes on without the lock, and then
+    leaves the lock file alone: it belongs to whoever holds it.
     """
+
+    patience = 5.0
 
     def __init__(self, path: Path, stale: float = 30.0):
         self.path = Path(str(path) + ".lock")
         self.stale = stale
+        self.held = False
 
     def __enter__(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        give_up = time.time() + self.stale + 5.0
+        self.held = False
+        give_up = time.time() + self.stale + self.patience
         while time.time() < give_up:
             try:
                 os.close(os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+                self.held = True
                 return self
             except FileExistsError:
                 try:
@@ -389,6 +399,9 @@ class _Lock:
         return self                      # never hang a lookup on a lock nobody releases
 
     def __exit__(self, *exc):
+        if not self.held:
+            return
+        self.held = False
         for attempt in range(5):
             try:
                 os.unlink(self.path)
@@ -485,6 +498,7 @@ class HttpTransport:
             self._redirects)
         self.requests = 0                # real requests this instance sent
         self.cache_hits = 0
+        self._booked: dict[str, int] = {}  # host bucket -> the epoch its last slot was booked under
 
     # -- the contract ----------------------------------------------------------
     def get(self, url: str, *, accept: str = "application/json", purpose: str = "",
@@ -507,12 +521,16 @@ class HttpTransport:
         response = None
         for attempt in range(1, self.max_attempts + 1):
             wait = self._reserve(host)
-            if wait is None:
-                left, reason = self.cooloff(host)
-                return response or HttpResponse(url=url, accept=accept,
-                                                error=f"cooling-off: {host} {reason}, {int(left)} s left")
-            if wait > 0:
-                self._sleep(wait)
+            for _ in range(MAX_REBOOK + 1):
+                if wait is None:
+                    left, reason = self.cooloff(host)
+                    return response or HttpResponse(url=url, accept=accept,
+                                                    error=f"cooling-off: {host} {reason}, {int(left)} s left")
+                if wait > 0:
+                    self._sleep(wait)
+                wait = self._recheck(host)   # another process may have been refused while this one waited
+                if wait == 0:
+                    break
             response = self._send(url, accept, purpose, attempt)
             last = attempt == self.max_attempts
             retry = self._after(host, url, response, attempt, last)
@@ -571,6 +589,11 @@ class HttpTransport:
             return HttpResponse(url=url, accept=accept, error=f"network: {type(exc).__name__}: {exc}")
 
     # -- pacing ----------------------------------------------------------------
+    # Every process books its slot in the shared state file, so the pace holds across processes.
+    # A booking is made before the wait, though, and a refusal can reach another process while
+    # this one waits: its backoff or Retry-After, or a rest. Each of those bumps the host's
+    # `epoch`; after the wait `_recheck` compares the epoch with the one booked under, and books
+    # again (or gives up while the host rests) when it moved.
     def _reserve(self, host: str) -> float | None:
         """Book the host's next free slot. Returns the seconds to wait, or None while it cools off."""
         bucket = _bucket(host)
@@ -583,8 +606,20 @@ class HttpTransport:
                 return None
             start = min(max(now, float(h.get("next", 0.0))), now + MAX_QUEUE)
             h["next"] = start + interval
+            self._booked[bucket] = int(h.get("epoch", 0))
             write_json_atomic(self.paths.http_state, state)
         return start - now
+
+    def _recheck(self, host: str) -> float | None:
+        """After the wait: 0 to send now; None while the host rests; else the wait of a new booking."""
+        bucket = _bucket(host)
+        with _Lock(self.paths.http_state):
+            h = _load_state(self.paths.http_state)["hosts"].get(bucket) or {}
+            if float(h.get("cooloff_until", 0.0)) > self._clock():
+                return None
+            if int(h.get("epoch", 0)) == self._booked.get(bucket, 0):
+                return 0.0
+        return self._reserve(host)
 
     def _after(self, host: str, url: str, response: HttpResponse, attempt: int, last: bool) -> bool:
         """Record what the answer means for later requests. Returns True when a retry is due."""
@@ -607,6 +642,7 @@ class HttpTransport:
             if is_openalex:
                 spent = self._count_openalex(state, url, response, now)
             asked = retry_after_seconds(response, now)
+            held = True                  # every branch below holds the host back: bump its epoch
             if spent and outcome == "rate_limited":
                 # The day's budget is gone: retrying cannot help before the reset.
                 retryable = False
@@ -623,6 +659,10 @@ class HttpTransport:
                     rest = min(max(rest, asked), 3600.0)
                 h["cooloff_until"] = now + rest
                 h["cooloff_reason"] = outcome.replace("_", " ")
+            else:
+                held = False             # an OpenAlex answer that only counts toward the budget
+            if held:
+                h["epoch"] = int(h.get("epoch", 0)) + 1
             write_json_atomic(self.paths.http_state, state)
         return retryable
 
@@ -786,6 +826,9 @@ class ZoteroLocalTransport(HttpTransport):
         return super().get(url, accept=accept, purpose=purpose, max_age=0)
 
     def _reserve(self, host: str) -> float | None:
+        return 0.0
+
+    def _recheck(self, host: str) -> float | None:
         return 0.0
 
     def _after(self, host: str, url: str, response: HttpResponse, attempt: int, last: bool) -> bool:

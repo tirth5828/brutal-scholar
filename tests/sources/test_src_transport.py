@@ -225,6 +225,81 @@ def test_five_runs_in_a_row_keep_arxiv_to_one_request_per_3_1_seconds(paths):
     assert len(starts) == 5 and all(g >= 3.1 - 1e-6 for g in gaps)
 
 
+class _Stamping(FakeOpener):
+    """A FakeOpener that notes who sent what, and when, on a shared fake clock."""
+
+    def __init__(self, name, clock, sent, *answers):
+        super().__init__(*answers)
+        self.name, self.clock, self.sent = name, clock, sent
+
+    def open(self, request, timeout=None):
+        self.sent.append((self.name, self.clock.now))
+        return super().open(request, timeout)
+
+
+def _two_processes(paths, a_answers):
+    """Transports a and b on one data folder and one fake clock. While b waits for its booked
+    slot, a (another process) runs a whole request whose answers are `a_answers`."""
+    clock, sent = FakeClock(), []
+    a = HttpTransport(paths, clock=clock, sleep=clock.sleep, opener=_Stamping("a", clock, sent, *a_answers))
+    during = []
+
+    def b_sleep(seconds):
+        if not during:
+            during.append(a.get(ARXIV + "&from=a"))
+        clock.sleep(seconds)
+
+    b = HttpTransport(paths, clock=clock, sleep=b_sleep, opener=_Stamping("b", clock, sent, ok()))
+    HttpTransport(paths, clock=clock, sleep=clock.sleep, opener=FakeOpener(ok())).get(ARXIV + "&first=1")
+    return clock, sent, a, b, during
+
+
+def test_a_cooloff_set_by_another_process_stops_a_request_already_waiting_for_its_slot(paths):
+    """The dry run of 2026-12-13 ran several commands at once on one data folder. A command that had
+    booked its arXiv slot used to send at that slot even after another one put arXiv to rest."""
+    clock, sent, a, b, during = _two_processes(paths, [(429, {}, b"slow down")])
+    r = b.get(ARXIV + "&from=b")
+    assert [who for who, _ in sent] == ["a", "a", "a"], "b sent nothing while arXiv rested"
+    assert during[0].status == 429 and a.cooloff("arxiv.org")[0] > 0
+    assert r.status == 0 and classify(r)[0] == "cooling_off"
+
+
+def test_a_retry_after_from_another_process_holds_a_request_already_waiting(paths):
+    """Another process's request, booked before b's, is answered 429 with Retry-After: 30 while b
+    waits for its slot. b must wait out those 30 s too, not send at the slot it booked."""
+    clock, sent = FakeClock(), []
+    other = HttpTransport(paths, clock=clock, sleep=clock.sleep, opener=FakeOpener(ok()))
+    other.get(ARXIV + "&first=1")
+    answered = []
+
+    def b_sleep(seconds):
+        if not answered:                                      # the other process's answer arrives now
+            refusal = HttpResponse(status=429, headers={"Retry-After": "30"}, url=ARXIV)
+            other._after("export.arxiv.org", ARXIV, refusal, attempt=1, last=False)
+            answered.append(clock.now)
+        clock.sleep(seconds)
+
+    b = HttpTransport(paths, clock=clock, sleep=b_sleep, opener=_Stamping("b", clock, sent, ok()))
+    assert b.get(ARXIV + "&from=b").status == 200
+    assert sent and sent[0][1] >= answered[0] + 30 - 1e-6
+
+
+def test_a_lock_that_was_never_taken_is_never_removed(paths):
+    """A transport that gave up waiting for the lock goes on without it, and must not then delete
+    the lock another process still holds."""
+    from brutal_scholar.http import _Lock
+    lock = Path(str(paths.http_state) + ".lock")
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    lock.write_bytes(b"")
+    future = time.time() + 3600                             # fresh: never broken as stale
+    os.utime(lock, (future, future))
+    waiting = _Lock(paths.http_state, stale=0.0)
+    waiting.patience = 0.05
+    with waiting:
+        assert not waiting.held
+    assert lock.exists(), "the other process's lock is still there"
+
+
 def test_hosts_are_paced_separately_and_arxiv_shares_one_pace(make_transport, clock):
     t = make_transport(FakeOpener(ok()))
     t.get(ARXIV)
