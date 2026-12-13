@@ -208,7 +208,7 @@ Build the first research board:
 brutal-scholar board build --json
 ```
 
-Give the local path of `board.html` from `data`. With no projects yet it shows an empty state; the `brutal-scholar:board` skill publishes it as a private artifact once there is something on it.
+Give the page's local path from `data.html`. With no projects yet it shows an empty state; the `brutal-scholar:board` skill publishes it as a private artifact once there is something on it.
 
 If the user said yes to the idea runner, run the `brutal-scholar:idea-runner` skill now. It shows the exact scheduler command for this system and creates the task only after an explicit yes. That yes is required for any change to the system; it is not a second round of questions.
 
