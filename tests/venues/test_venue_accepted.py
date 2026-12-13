@@ -193,3 +193,14 @@ def test_an_edition_with_only_side_track_records_says_how_to_see_them(vpaths):
                                "ids": {"dblp": "conf/acl/B24"}}])
     out, works, _ = venues.accepted("acl", 2024, 5, papers, stream="conf/acl")
     assert works == [] and "--all-tracks" in out["note"]
+
+
+def test_venue_intel_asks_for_a_spread_and_for_papers_near_the_drafts_topic():
+    from pathlib import Path
+    body = (Path(__file__).resolve().parents[2] / "plugins" / "brutal-scholar" / "skills" / "venue-intel"
+            / "SKILL.md").read_text(encoding="utf-8")
+    spread = "brutal-scholar venue accepted <key> --year <year - 1> -k 30 --as-leads --json"
+    topic = 'brutal-scholar venue accepted <key> --year <year - 1> -k 3 --topic "<the draft\'s key terms>" --as-leads --json'
+    assert spread in body and topic in body and body.index(spread) < body.index(topic)
+    assert "`topic_overlap`" in body and "main-conference" in body and "--all-tracks" in body
+    assert "never a sentence from it" in body and "`NO_PDF_LINK`" in body

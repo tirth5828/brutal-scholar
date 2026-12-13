@@ -438,3 +438,13 @@ def test_one_huge_reference_full_of_initials_is_parsed_in_under_two_seconds():
     title, families, year = integrity._guess(reference)
     assert time.perf_counter() - start < 2.0
     assert len(title) <= 300 and year is None              # the year lies 60 KB in, past what one reference may be
+
+
+def test_the_integrity_skill_checks_the_budget_first_and_says_how_to_hand_check_a_reference():
+    body = (Path(__file__).resolve().parents[2] / "plugins" / "brutal-scholar" / "skills" / "integrity-scan"
+            / "SKILL.md").read_text(encoding="utf-8")
+    step1 = body[body.index("## Step 1."):body.index("## Step 2.")]
+    assert step1.index("brutal-scholar sources budget --json") < step1.index("brutal-scholar review integrity")
+    assert "fewer than 20 searches are left" in step1 and "`openalex_units`" in step1
+    assert "brutal-scholar sources get <DOI or arXiv ID> --purpose <review tag> --json" in body
+    assert "the same first author" in body and "proceedings volume" in body

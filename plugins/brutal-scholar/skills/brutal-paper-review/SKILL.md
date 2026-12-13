@@ -78,7 +78,9 @@ Loop:
 3. Run that stage as the table says, giving it the review folder and the embargo setting.
 4. Go back to 1.
 
-| Stage (`next`) | Run | It writes in the review folder |
+A stage is done when the files in the last column exist; `review status` checks exactly those.
+
+| Stage (`next`) | Run | It writes in the review folder (the stage is done when these exist) |
 |---|---|---|
 | `integrity` | `brutal-scholar:integrity-scan` | `integrity.md` (from `integrity.json`) |
 | `manuscript` | `brutal-scholar:manuscript-read` | `claims-ledger.md`, `anonymized.md` |
@@ -86,7 +88,7 @@ Loop:
 | `venue-check` | `brutal-scholar:venue-check` on this review folder | `venue-check.md` |
 | `rubric` | `brutal-scholar:rubric-build` | `rubric.md` |
 | `novelty` | `brutal-scholar:prior-work-search` as the reviewer's caller | `novelty.md` |
-| `audit` | `brutal-scholar:technical-audit` | `issues.md`, `panel-round1.json`, `panel-round2.json`, `panel-ruling.md` |
+| `audit` | `brutal-scholar:technical-audit` | `issues.md` (the panel's `panel-round1.json`, `panel-round2.json` and `panel-ruling.md` are its working files, not its artifact) |
 | `language` | `brutal-scholar:language-check` | `language.md`, `language.patch` |
 | `score` | `brutal-scholar:score-and-verdict` | `scorecard.md` |
 | `salvage` | `brutal-scholar:salvage-plan` | `salvage.md` |
