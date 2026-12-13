@@ -796,6 +796,26 @@ def check_outbound_log(p: Probes, paths: DataPaths) -> dict:
                                         + (f" (outbound.jsonl: {human_size(size)})." if size else "."))
 
 
+def check_watcher(paths: DataPaths) -> dict:
+    """When the folder watcher last ran and what it found (state/watcher.json). Passes are optional:
+    no pass yet is not a finding; only a pass that failed warns."""
+    from .watcher import read_state
+    last = read_state(paths)["last_pass"]
+    if not last:
+        return _check("watcher", PASS, "The folder watcher has not run here. It is optional; the "
+                                       "brutal-scholar:library-watch skill schedules passes after a yes.")
+    when = _short(last.get("finished") or last.get("started") or "at an unknown time", 40)
+    ingest = last.get("ingest") if isinstance(last.get("ingest"), dict) else {}
+    if last.get("outcome") == "error":
+        why = _short(ingest.get("message") or "no reason was recorded", 200)
+        return _check("watcher", WARN, f"The last watcher pass ({when}) failed: {why}",
+                      _short(ingest.get("fix") or "", 300) or "Run `brutal-scholar watcher run --json` to see why.")
+    seeds = last.get("seeds") if isinstance(last.get("seeds"), dict) else {}
+    return _check("watcher", PASS, f"The last watcher pass finished {when} ({_short(last.get('outcome'), 20)}): "
+                                   f"{ingest.get('new') or 0} new PDF(s), {len(seeds.get('moved') or [])} seed(s) "
+                                   "moved to the inbox.")
+
+
 def _guarded(id: str, fn, *args) -> list[dict]:
     """Run one check; anything it raises becomes a warning with that check's id."""
     try:
@@ -865,6 +885,7 @@ def _record_checks(p: Probes, root: Path) -> list[dict]:
     out += _guarded("venue-cache", check_venue_cache, p, paths, cfg, len(doc["venues"]) if doc else 0)
     out += _guarded("deadlines", check_deadlines, p, paths, doc)
     out += _guarded("drop-folder", check_drop_folder, paths, cfg)
+    out += _guarded("watcher", check_watcher, paths)
     out += _guarded("idea-queue", check_ideas, p, paths, cfg)
     out += _guarded("board", check_board, p, paths)
     out += _guarded("outbound-log", check_outbound_log, p, paths)
