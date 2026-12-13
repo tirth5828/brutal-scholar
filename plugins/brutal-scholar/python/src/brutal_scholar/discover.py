@@ -71,7 +71,13 @@ QUERY_FIX = ("Shorten it to a few keywords: the problem, the method or the setti
 
 
 class NotOpenAccess(BSError):
+    """The work is closed: nothing to fetch."""
     code = "NOT_OPEN_ACCESS"
+
+
+class NoPdfLink(BSError):
+    """The work is open access, but no source gives a direct link to its PDF."""
+    code = "NO_PDF_LINK"
 
 
 # --------------------------------------------------------------------------- input
@@ -699,7 +705,8 @@ def page_text(pdf_path: Path) -> tuple[str, int]:
 def fetch(given: str, *, paths, transport, now: Callable[[], str] | None = None) -> dict:
     """Download an open-access PDF into papers/ as <key>.pdf, with <key>.json and page-anchored <key>.md.
 
-    A work that is not open access is refused with a fix. A paper fetched before is
+    A closed work is refused with NOT_OPEN_ACCESS, and an open-access work no source links a PDF for with
+    NO_PDF_LINK (its landing page in the fix); both exit 1. A paper fetched before is
     returned as it is, with no request. A source or host that cannot answer now gives
     `fetched: false` with the reason and a `deferred` list, never an error.
     """
@@ -730,10 +737,12 @@ def fetch(given: str, *, paths, transport, now: Callable[[], str] | None = None)
     elif record["oa"] and record["pdf_url"]:
         pdf_url, via = record["pdf_url"], next((w.source for w in works if _pdf_url(w)), OPENALEX)
     elif record["oa"]:
-        raise NotOpenAccess(
+        landing = record["oa_url"] or record["url"]
+        raise NoPdfLink(
             f"{clean(record['title'], 120)!r} is open access, but no source gives a direct PDF link.",
-            f"Open {record['oa_url'] or record['url']} in a browser, save the PDF into one of your paper folders and "
-            "run `brutal-scholar ingest`. Until then, use its abstract and mark it abstract only.")
+            (f"Open the landing page: {landing}" if landing else "Find the paper's landing page in a browser")
+            + ". Save the PDF from there into one of your paper folders and run `brutal-scholar ingest`. Until then, "
+            "use its abstract (`brutal-scholar sources get <id>`) and mark it abstract only.")
     else:
         raise NotOpenAccess(
             f"{clean(record['title'], 120)!r} is not open access, so it is not fetched.",

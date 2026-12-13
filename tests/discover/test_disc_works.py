@@ -153,9 +153,27 @@ def test_fetch_refuses_a_work_that_is_not_open_access(cli, use, paths):
     use(transport)
     code, out = cli("sources", "fetch", "10.1234/closed")
     assert code == 1 and out["error"]["code"] == "NOT_OPEN_ACCESS"
+    assert "is not open access" in out["error"]["message"]
     assert "abstract only" in out["error"]["fix"] and "brutal-scholar ingest" in out["error"]["fix"]
     assert len(transport.requests) == 1                               # the lookup only; no PDF was asked for
     assert not paths.papers.exists() or not any(paths.papers.iterdir())
+
+
+def test_fetch_of_an_open_access_work_without_a_pdf_link_says_so_with_its_landing_page(cli, use, paths):
+    transport = replay()
+    transport.add(_openalex_url("10.1234/nolink"), headers={"Content-Type": "application/json"},
+                  body=json.dumps(_oa_work("10.1234/nolink", title="An Open Paper Without a PDF Link", is_oa=True)))
+    use(transport)
+    code, out = cli("sources", "fetch", "10.1234/nolink")
+    assert code == 1 and out["error"]["code"] == "NO_PDF_LINK"
+    assert "is open access" in out["error"]["message"] and "no source gives a direct PDF link" in out["error"]["message"]
+    assert "Open the landing page: https://example.org/landing" in out["error"]["fix"]
+    assert "abstract only" in out["error"]["fix"]
+    assert len(transport.requests) == 1                               # the lookup only; no PDF was asked for
+    with pytest.raises(BSError) as raised:
+        discover.fetch("10.1234/nolink", paths=paths, transport=transport)
+    assert raised.value.code == "NO_PDF_LINK" and raised.value.exit_code == 1
+    assert not isinstance(raised.value, discover.NotOpenAccess)       # a closed work is the other code
 
 
 def test_fetch_of_an_oa_link_that_serves_a_web_page_is_not_fetched(cli, use, paths):
