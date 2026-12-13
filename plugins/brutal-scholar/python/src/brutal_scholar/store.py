@@ -26,7 +26,8 @@ Rules this module keeps:
 * Front-matter keys this version does not know (written by a newer one) are kept on rewrite.
 * Every write is atomic: a failed write leaves the old file as it was.
 * A slug is ASCII, at most SLUG_MAX characters, never a Windows reserved name, unique
-  without regard to case, and never changes once assigned.
+  without regard to case, never ends in a one- or two-letter piece of a cut or garbled
+  word, and never changes once assigned.
 * A merged entry leaves a tombstone (`merged_into`), and `get` follows it to the survivor.
 * The researcher's own files are never opened, moved or deleted here: an entry only records them.
 * A field the researcher sets by hand (set_status, set_kind, add_project, ...) gets provenance
@@ -89,30 +90,66 @@ def _ascii_words(s: Any) -> list[str]:
     return re.findall(r"[a-z0-9]+", ascii_fold(str(s)).lower()) if s else []
 
 
+def _fit(parts: list[str]) -> list[str]:
+    """The leading parts that fit within SLUG_MAX joined by dashes, cut at a word boundary.
+    A first part longer than SLUG_MAX on its own is cut to SLUG_MAX."""
+    out: list[str] = []
+    length = -1
+    for word in parts:
+        if length + 1 + len(word) > SLUG_MAX:
+            if not out:
+                out.append(word[:SLUG_MAX])
+            break
+        out.append(word)
+        length += 1 + len(word)
+    return out
+
+
 def slugify(entry: Entry) -> str:
     """A readable, ASCII, Windows-safe folder name such as 2017-vaswani-attention-is-all-you.
 
     Year, the first author's family name, then the first five words of the title,
     cut at a word boundary so the whole stays within SLUG_MAX characters.
+
+    The slug never ends in a title word of one or two characters while something of three or
+    more stands before it: such a word is dropped. That covers a dangling "a" or "of" left by
+    the five-word cut, and the pieces of words a small-caps title leaves behind (page 1 of a
+    PDF can read "RandLoRA: Full-rank ..." as "RA: F", which once made `efficient-ra-f`).
+    When every title word goes that way, "untitled" stands in for them, as for an empty title.
+    A slug made only of short words keeps them: there is nothing better to name it by.
+    Only new entries get the new form: a slug is a folder name and never changes once assigned.
     """
-    parts: list[str] = []
+    head: list[str] = []
     if entry.year:
-        parts += _ascii_words(entry.year)[:1]
+        head += _ascii_words(entry.year)[:1]
     if entry.authors:
         fam = family_name(entry.authors[0].name)
         if fam:
-            parts.append(fam)
-    parts += _ascii_words(entry.title)[:5] or ["untitled"]
-    slug = ""
-    for word in parts:
-        nxt = f"{slug}-{word}" if slug else word
-        if len(nxt) > SLUG_MAX:
-            slug = slug or word[:SLUG_MAX]
-            break
-        slug = nxt
+            head.append(fam)
+    words = _ascii_words(entry.title)[:5] or ["untitled"]
+    kept = _fit(head + words)
+    titled = len(kept) - len(head)                  # title words that fit (none when the head filled it)
+    while titled > 0 and len(kept[-1]) <= 2 and any(len(p) >= 3 for p in kept[:-1]):
+        kept.pop()
+        titled -= 1
+        if titled == 0:                             # only fragments were there: no readable title
+            kept = _fit(kept + ["untitled"])
+    slug = "-".join(kept)
     if slug in _RESERVED:
         slug += "-entry"
     return slug
+
+
+def _cut(slug: str, limit: int) -> str:
+    """`slug` within `limit` characters. A cut that leaves one or two characters of a word drops them."""
+    if len(slug) <= limit:
+        return slug
+    cut = slug[:limit]
+    if slug[limit] != "-" and "-" in cut:
+        rest, _, piece = cut.rpartition("-")
+        if len(piece) <= 2 and rest.strip("-"):
+            cut = rest
+    return cut.rstrip("-")
 
 
 def _file_key(sha1: Any, path: Any) -> tuple[str, str]:
@@ -587,7 +624,7 @@ class Store:
         n = self._next_suffix.get(base, 1)
         while True:
             suffix = "" if n == 1 else f"-{n}"
-            slug = base[:SLUG_MAX - len(suffix)].rstrip("-") + suffix
+            slug = _cut(base, SLUG_MAX - len(suffix)) + suffix
             n += 1
             if slug.casefold() in names:
                 continue
