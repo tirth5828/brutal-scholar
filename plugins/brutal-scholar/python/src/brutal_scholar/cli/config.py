@@ -1,9 +1,10 @@
-"""config init | show | set | set-author | add-folder | add-bib. WORKSTREAM F owns this file.
+"""config init | show | set | set-author | add-folder | add-bib | set-venue-constraints. WORKSTREAM J owns this file.
 
 `init` is safe to rerun: it keeps what the config already holds and adds to it.
 The data folder is refused inside another git working tree (the library and the
 ideas could be pushed with that repository) and inside a plugin folder (replaced
-on every update).
+on every update). `set-venue-constraints` writes the hard filters venue-finder
+applies (`Config.venue_constraints`); a flag given as `none` removes that filter.
 """
 import os
 import re
@@ -11,6 +12,10 @@ from pathlib import Path
 
 _ORCID = re.compile(r"^\d{4}-\d{4}-\d{4}-\d{3}[\dX]$")
 _OPENALEX_AUTHOR = re.compile(r"^A\d+$")
+_NONE = ("", "none", "off", "clear")
+CAPTURE_CHANNELS = ("chat", "shortcut", "remote", "email")
+RANKS = ("A*", "A", "B", "C")          # CORE
+CCF_RANKS = ("A", "B", "C")
 
 
 def register(sub, common):
@@ -35,6 +40,15 @@ def register(sub, common):
     f.add_argument("path")
     b = s.add_parser("add-bib", parents=[common], help="add a local BibTeX file (.bib or .bib.gz)")
     b.add_argument("path")
+    v = s.add_parser("set-venue-constraints", parents=[common],
+                     help="the hard filters venue-finder applies (merged into what is stored; none removes one)")
+    v.add_argument("--within-days", metavar="N|none", help="a paper deadline within N days")
+    v.add_argument("--rank-floor", metavar="A*|A|B|C|none", help="the lowest CORE rank accepted")
+    v.add_argument("--ccf-floor", metavar="A|B|C|none", help="the lowest CCF rank accepted")
+    v.add_argument("--virtual-required", metavar="yes|no", help="only venues that allow attending online")
+    v.add_argument("--open-access", metavar="yes|no", help="only open-access venues (checked by hand: not in ccfddl)")
+    v.add_argument("--max-fee-usd", metavar="N|none", help="the most you can pay to register (checked by hand)")
+    v.add_argument("--clear", action="store_true", help="remove every stored constraint first")
 
 
 def _norm(path) -> str:
@@ -141,6 +155,24 @@ def _set(args, paths, cfg) -> dict:
         else:
             raise UsageError(f"embed_threads needs a whole number or none, not {args.value!r}.",
                              "For example: brutal-scholar config set embed_threads 4")
+    elif args.key == "panel_cap":             # the same rule as `persona cap`
+        from ..personas import parse_cap
+        new = parse_cap(args.value)
+    elif args.key == "capture_channel":
+        word = args.value.strip().lower()
+        new = "" if word in _NONE else word
+        if new and new not in CAPTURE_CHANNELS:
+            raise UsageError(f"capture_channel is one of {', '.join(CAPTURE_CHANNELS)}, not {args.value!r}.",
+                             "For example: brutal-scholar config set capture_channel shortcut")
+    elif args.key == "drop_folder":
+        word = args.value.strip()
+        new = "" if word.lower() in _NONE else _norm(word)
+    elif args.key == "idea_daily_runs":
+        word = args.value.strip()
+        if not word.isdigit():
+            raise UsageError(f"idea_daily_runs is a whole number of full idea runs a day, not {args.value!r}.",
+                             "For example: brutal-scholar config set idea_daily_runs 3  (0 pauses new runs)")
+        new = int(word)
     elif isinstance(old, bool):
         word = args.value.strip().lower()
         if word not in ("1", "true", "yes", "on", "0", "false", "no", "off"):
@@ -228,6 +260,75 @@ def _add_bib(args, paths, cfg) -> dict:
     return {"bib_files": cfg.bib_files, "added": len(cfg.bib_files) > before}
 
 
+def _yes_no(flag: str, value: str):
+    from ..errors import UsageError
+    word = value.strip().lower()
+    if word in _NONE:
+        return None
+    if word in ("1", "true", "yes", "on"):
+        return True
+    if word in ("0", "false", "no"):
+        return False
+    raise UsageError(f"{flag} is yes or no, not {value!r}.", f"For example: {flag} yes")
+
+
+def _number(flag: str, value: str, whole: bool):
+    from ..errors import UsageError
+    word = value.strip().lower()
+    if word in _NONE:
+        return None
+    try:
+        n = int(word) if whole else float(word)
+    except ValueError:
+        n = -1
+    if n < 0:
+        kind = "a whole number of days" if whole else "an amount in US dollars"
+        raise UsageError(f"{flag} needs {kind} (or none), not {value!r}.", f"For example: {flag} 120")
+    return int(n) if whole or float(n).is_integer() else n
+
+
+def _rank(flag: str, value: str, allowed: tuple):
+    from ..errors import UsageError
+    word = value.strip().upper()
+    if word.lower() in _NONE:
+        return None
+    if word not in allowed:
+        raise UsageError(f"{flag} is one of {', '.join(allowed)} (or none), not {value!r}.",
+                         f"For example: {flag} {allowed[1] if len(allowed) > 1 else allowed[0]}")
+    return word
+
+
+def _set_venue_constraints(args, paths, cfg) -> dict:
+    """Merge the given filters into Config.venue_constraints. `none` removes one; nothing else changes."""
+    from ..config import save_config
+    from ..errors import UsageError
+    given = {
+        "within_days": (args.within_days, lambda v: _number("--within-days", v, whole=True)),
+        "rank_floor": (args.rank_floor, lambda v: _rank("--rank-floor", v, RANKS)),
+        "ccf_floor": (args.ccf_floor, lambda v: _rank("--ccf-floor", v, CCF_RANKS)),
+        "virtual_required": (args.virtual_required, lambda v: _yes_no("--virtual-required", v)),
+        "open_access": (args.open_access, lambda v: _yes_no("--open-access", v)),
+        "max_fee_usd": (args.max_fee_usd, lambda v: _number("--max-fee-usd", v, whole=False)),
+    }
+    if not args.clear and all(raw is None for raw, _ in given.values()):
+        raise UsageError("Nothing to set.", "Pass at least one filter, for example --within-days 120 --rank-floor A, "
+                                            "or --clear to remove them all.")
+    current = {} if args.clear else dict(cfg.venue_constraints or {})
+    changed = {}
+    for key, (raw, parse) in given.items():
+        if raw is None:
+            continue
+        value = parse(raw)
+        if value is None or value is False:
+            current.pop(key, None)            # off is the same as no filter
+        else:
+            current[key] = value
+        changed[key] = value
+    cfg.venue_constraints = current
+    save_config(paths, cfg)
+    return {"venue_constraints": current, "changed": changed, "cleared": bool(args.clear)}
+
+
 def run(args, ctx):
     from ..config import load_config
     if args.action == "init":
@@ -242,4 +343,6 @@ def run(args, ctx):
         return _set_author(args, paths, cfg)
     if args.action == "add-folder":
         return _add_folder(args, paths, cfg)
+    if args.action == "set-venue-constraints":
+        return _set_venue_constraints(args, paths, cfg)
     return _add_bib(args, paths, cfg)

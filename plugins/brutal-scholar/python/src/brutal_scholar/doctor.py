@@ -1,13 +1,18 @@
-"""Doctor: is everything brutal-scholar needs in place? WORKSTREAM F owns this file.
+"""Doctor: is everything brutal-scholar needs in place? WORKSTREAM J owns this file.
 
 `run_checks()` returns a list of checks, each `{"id", "status", "detail", "fix"}`
-with status pass, warn or fail, plus an overall status. Rules:
+with status pass, warn or fail, plus an overall status and a few notes on what
+only Claude itself can show (connectors, the sign-in). Rules:
 
 * Doctor never contacts the network and never loads the embedding model.
 * It never reads the VALUE of a key-like environment variable. It reports NAMES.
 * Every look at the machine goes through a field of `Probes`, so tests fake each one.
+  The checks of the data folder's own files read those files directly.
 * Only the standard library is imported at module level, so doctor still runs
-  when a dependency is broken. Each library is imported inside its own check.
+  when a dependency is broken. Each library is imported inside its own check, and
+  a check that raises becomes a warning, never a crash.
+* No idea title, seed, draft text or review finding is ever read into a check:
+  ideas are counted by id and state, and files by name and time only.
 """
 from __future__ import annotations
 
@@ -17,6 +22,7 @@ import shutil
 import sys
 import tempfile
 from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
@@ -47,6 +53,27 @@ CORE_LIBRARIES = (("pypdf", "pypdf"), ("lancedb", "lancedb"), ("pyarrow", "pyarr
                   ("bs4", "beautifulsoup4"), ("rapidfuzz", "rapidfuzz"))
 
 _VERSION_OK = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.+-]{0,39}$")
+
+VENUE_CACHE_DAYS = 7          # `venue refresh` fetches ccfddl again after this many days
+DEADLINE_WARN_DAYS = 7        # a watched date this close is a warning
+DEADLINE_LOOK_DAYS = 14       # how far ahead doctor lists watched dates
+SEED_WAIT_DAYS = 3            # a seed waiting longer than this suggests the idea runner is not running
+
+# The harnesses doctor can tell apart, from environment variable NAMES only.
+HARNESS_NAMES = {"claude-code": "Claude Code", "cursor": "Cursor", "codex": "Codex", "other": "another harness"}
+LITE_WORKS = "library search, a single-agent review and the submission checklist"
+LITE_NEEDS_CLAUDE = "the persona panel, the board, the connectors and background runs need Claude Code"
+
+NOTES = (
+    {"id": "connectors",
+     "detail": "Doctor cannot see Claude's connectors and never probes them. In Claude Code, run /mcp and look "
+               "for Gmail and Google Calendar (the collaboration skills need them). The board is published as a "
+               "private artifact when the session has an artifacts tool; without one it stays a local file."},
+    {"id": "sign-in",
+     "detail": "Doctor does not read Claude's sign-in. In Claude Code, /status shows the account. Background idea "
+               "runs (`claude -p`) use that subscription, unless ANTHROPIC_API_KEY is set where they run: then "
+               "they bill that API account."},
+)
 
 
 # --- pure helpers (shared with `config init`) --------------------------------------------------
@@ -285,6 +312,53 @@ def _index_state(paths: DataPaths) -> dict:
     return {"state": "fresh", "detail": f"{manifest.get('entries', '?')} entries, {manifest.get('rows', '?')} rows."}
 
 
+def _now() -> datetime:
+    return datetime.now(timezone.utc).replace(microsecond=0)
+
+
+def _can_append(path: Path) -> bool:
+    """Whether `path` (an existing log) can be opened for appending. Nothing is written."""
+    try:
+        with open(path, "ab"):
+            pass
+        return True
+    except OSError:
+        return False
+
+
+def _persona_state(paths: DataPaths | None, config=None) -> dict:
+    """The persona files: which folder the built-ins come from, and every problem found.
+
+    `invalid` lists problems with the plugin's own agent files (Claude Code starts the
+    persona subagents from them); `problems` lists custom personas and model overrides
+    that were skipped. Nothing outside the agent files and `<data>/personas/` is read.
+    """
+    from . import personas as ps
+    from .errors import BSError
+    from .fsutil import read_text as _read
+    invalid: list[str] = []
+    folder_seen = None
+    for origin, folder in ps.agent_folders():
+        if not folder.is_dir():
+            continue
+        folder_seen = (origin, folder)
+        for name in ps.ROSTER:
+            f = folder / f"{name}.md"
+            if not f.is_file():
+                invalid.append(f"agents/{name}.md is missing")
+                continue
+            try:
+                ps.parse_persona(_read(f), name, source="built-in")
+            except (BSError, OSError, UnicodeError) as exc:
+                invalid.append(f"agents/{name}.md: {_short(getattr(exc, 'message', exc), 160)}")
+        break
+    roster = ps.load_roster(paths, config)
+    return {"origin": roster.origin, "folder": show(folder_seen[1]) if folder_seen else None,
+            "builtins": sum(1 for p in roster.personas if p.source == "built-in"),
+            "custom": sum(1 for p in roster.personas if p.source == "custom"),
+            "invalid": invalid, "problems": list(roster.problems)}
+
+
 @dataclass
 class Probes:
     """Every look at the machine. Replace any field in a test to fake that look."""
@@ -304,6 +378,9 @@ class Probes:
     model_info: Callable[[], dict | None] = _model_info
     index_state: Callable[[DataPaths], dict] = _index_state
     libraries: tuple = field(default=CORE_LIBRARIES)
+    now: Callable[[], datetime] = _now
+    personas: Callable[..., dict] = _persona_state
+    can_append: Callable[[Path], bool] = _can_append
 
 
 # --- the checks --------------------------------------------------------------------------------
@@ -470,36 +547,329 @@ def check_keys(p: Probes) -> list[dict]:
     if any(n.upper() == "ANTHROPIC_API_KEY" for n in names):
         out.append(_check("anthropic-api-key", WARN,
                           "ANTHROPIC_API_KEY is set: headless and background runs would bill that key instead "
-                          "of your subscription.",
-                          "Unset ANTHROPIC_API_KEY in the shell or profile that starts Claude Code."))
+                          "of your subscription. That includes the idea runner's `claude -p` runs.",
+                          "Unset ANTHROPIC_API_KEY in the shell or profile that starts Claude Code. The script the "
+                          "brutal-scholar:idea-runner skill writes removes it for its own runs."))
     else:
         out.append(_check("anthropic-api-key", PASS, "ANTHROPIC_API_KEY is not set."))
     return out
 
 
+# --- the data folder's own records ---------------------------------------------------------------
+
+def _days(seconds: float) -> int:
+    return max(0, int(seconds // 86400))
+
+
+def _day_text(dt: datetime) -> str:
+    return dt.astimezone().strftime("%Y-%m-%d %H:%M")
+
+
+def check_config(paths: DataPaths):
+    """(the check, the Config to use for the other checks: defaults when the file is missing or broken)."""
+    from .config import Config
+    try:
+        raw = read_json(paths.config, default=None)
+    except (OSError, ValueError) as exc:
+        return _check("config", FAIL, f"config.json in the data folder does not parse: {_short(exc, 160)}",
+                      "Fix the file by hand, or move it aside and rerun " + SETUP + " (it writes a new one; "
+                      "the library is kept)."), Config()
+    if raw is None:
+        return _check("config", WARN, "The data folder has no config.json: setup did not finish here.",
+                      f"Run {SETUP}."), Config()
+    if not isinstance(raw, dict):
+        return _check("config", FAIL, "config.json in the data folder is not a settings object.",
+                      "Move it aside and rerun " + SETUP + "."), Config()
+    try:
+        cfg = Config.from_dict(raw)
+    except (TypeError, ValueError) as exc:
+        return _check("config", FAIL, f"config.json holds a setting this version cannot read: {_short(exc, 160)}",
+                      "Rerun " + SETUP + " to write it again (every answer is kept where it can be)."), Config()
+    return _check("config", PASS, "config.json is readable."), cfg
+
+
+def check_personas(p: Probes, paths: DataPaths | None, cfg) -> dict:
+    state = p.personas(paths, cfg)
+    if state.get("invalid"):
+        listed = "; ".join(state["invalid"][:4]) + ("; ..." if len(state["invalid"]) > 4 else "")
+        return _check("personas", FAIL, f"The plugin's persona files are incomplete ({state.get('folder')}): "
+                                        f"{listed}. The review and idea panels start their subagents from them.",
+                      "Update the plugin (`claude plugin update brutal-scholar@brutal-scholar-marketplace`), or "
+                      "uninstall and install it again.")
+    where = (f"the plugin's agents folder {state['folder']}" if state.get("folder")
+             else "the copy inside the command (the plugin's agents folder is not visible from this shell)")
+    custom = int(state.get("custom") or 0)
+    detail = (f"{state.get('builtins', 0)} built-in personas parse, from {where}"
+              + (f"; {custom} custom persona(s) from the data folder" if custom else "") + ".")
+    if state.get("problems"):
+        listed = " ".join(state["problems"][:3]) + (" ..." if len(state["problems"]) > 3 else "")
+        return _check("personas", WARN, f"{detail} Skipped: {listed}",
+                      "See `brutal-scholar persona list`. Fix or remove the file named in personas/ of the data "
+                      "folder, or set the model again with `brutal-scholar persona set-model`.")
+    return _check("personas", PASS, detail)
+
+
+def _watch_doc(paths: DataPaths):
+    """(the watch list, None) or (None, the check that says why it cannot be read)."""
+    from . import venues
+    try:
+        doc = venues.read_watch(paths)
+    except venues.BadWatchList as exc:
+        return None, _check("watch-list", FAIL, f"The deadline watch list cannot be read: {exc.message}", exc.fix)
+    except OSError as exc:
+        return None, _check("watch-list", FAIL, f"The deadline watch list cannot be read: {_short(exc, 160)}",
+                            "Check the file's permissions (venues/watch.json in the data folder).")
+    return doc, None
+
+
+def check_watch_list(paths: DataPaths) -> tuple[dict, dict | None]:
+    doc, bad = _watch_doc(paths)
+    if bad:
+        return bad, None
+    n = len(doc["venues"])
+    if n == 0:
+        return _check("watch-list", PASS, "The deadline watch list is empty. The brutal-scholar:deadline-watch "
+                                          "skill adds venues."), doc
+    return _check("watch-list", PASS, f"The deadline watch list is readable and holds {n} venue edition(s)."), doc
+
+
+def check_venue_cache(p: Probes, paths: DataPaths, cfg, watched: int) -> dict:
+    meta_file = paths.venue_cache / "meta.json"
+    damaged = _check("venue-cache", WARN, "The cached ccfddl venue data is damaged.",
+                     "Run `brutal-scholar venue refresh --force` (it fetches a fresh copy).")
+    try:
+        meta = read_json(meta_file, default=None)
+    except (OSError, ValueError):
+        return damaged
+    if meta is not None and not isinstance(meta, dict):
+        return damaged
+    if meta is None:
+        if watched:
+            return _check("venue-cache", WARN, "ccfddl's venue data is not cached, so the watch list cannot be "
+                                               "checked for extended deadlines.", "Run `brutal-scholar venue refresh`.")
+        return _check("venue-cache", PASS, "ccfddl's venue data is not fetched yet; the venue skills fetch it when "
+                                           "first used.")
+    try:
+        fetched = datetime.fromtimestamp(float(meta.get("fetched_epoch")), timezone.utc)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return _check("venue-cache", WARN, "The cached ccfddl venue data has no fetch time.",
+                      "Run `brutal-scholar venue refresh --force`.")
+    age = _days((p.now() - fetched).total_seconds())
+    when = f"fetched {age} day(s) ago ({fetched.date().isoformat()})"
+    if age <= VENUE_CACHE_DAYS:
+        return _check("venue-cache", PASS, f"ccfddl's venue data was {when}.")
+    offline = " The data folder is set to offline, so nothing fetches it again." if getattr(cfg, "offline", False) else ""
+    return _check("venue-cache", WARN, f"ccfddl's venue data was {when}. Deadlines are often extended, so its "
+                                       f"dates may be out of date.{offline}",
+                  "Run `brutal-scholar venue refresh`, then `brutal-scholar venue watch check` to record any change.")
+
+
+def check_deadlines(p: Probes, paths: DataPaths, doc: dict | None) -> dict:
+    from . import venues
+    if doc is None:
+        return _check("deadlines", WARN, "The watched dates could not be read (see the watch-list check).",
+                      "Fix the watch list first.")
+    if not doc["venues"]:
+        return _check("deadlines", PASS, "No venue is watched, so no date is approaching.")
+    today = p.now().astimezone().date()
+    near = venues.watch_check(paths, None, DEADLINE_LOOK_DAYS, today)["approaching"]
+    if not near:
+        return _check("deadlines", PASS, f"No watched date in the next {DEADLINE_LOOK_DAYS} days.")
+    first = near[0]
+    what = f"{first['key']} {first['year']} {first['name']} on {first['date']} ({first['days_left']} day(s))"
+    detail = f"{len(near)} watched date(s) in the next {DEADLINE_LOOK_DAYS} days; the first: {what}."
+    if first["days_left"] <= DEADLINE_WARN_DAYS:
+        return _check("deadlines", WARN, detail,
+                      f"See them all with `brutal-scholar venue watch check --days {DEADLINE_LOOK_DAYS}`, and "
+                      "confirm each on the venue's own dates page.")
+    return _check("deadlines", PASS, detail)
+
+
+def check_drop_folder(paths: DataPaths, cfg) -> dict:
+    raw = str(getattr(cfg, "drop_folder", "") or "").strip()
+    channel = str(getattr(cfg, "capture_channel", "") or "")
+    if not raw:
+        if channel == "shortcut":      # the demo folder is set up this way: a hint, not a fault
+            return _check("drop-folder", PASS, "No drop folder is set yet. The capture channel is the phone "
+                                               "shortcut: when the phone is set up, point at the folder it saves "
+                                               'into with `brutal-scholar config set drop_folder "<folder>"`.')
+        return _check("drop-folder", PASS, "No drop folder is set; ideas are captured from the chat.")
+    folder = Path(raw).expanduser()
+    folder = folder if folder.is_absolute() else paths.root / folder
+    if folder.is_dir():
+        return _check("drop-folder", PASS, f"The drop folder {show(folder)} is there.")
+    return _check("drop-folder", WARN, f"The drop folder {show(folder)} is not there. Its sync app (iCloud, "
+                                       "Dropbox) may not be running, so ideas from the phone wait on the phone.",
+                  'Start the sync app, or set the folder again with `brutal-scholar config set drop_folder '
+                  '"<folder>"`.')
+
+
+def check_ideas(p: Probes, paths: DataPaths, cfg) -> list[dict]:
+    """The inbox and the idea queue against the daily budget. Counts and ids only, never a seed's text."""
+    from . import ideas
+    q = ideas.queue(paths, cfg, p.now(), lambda message: None)
+    waiting = q["waiting"]
+    seeds = [w for w in waiting if w["kind"] == "inbox"]
+    now = p.now()
+    out = []
+    if not seeds:
+        out.append(_check("inbox", PASS, "No seed is waiting in the inbox or the drop folder."))
+    else:
+        oldest = ideas.parse_time(seeds[0].get("captured"))
+        waited = _days((now - oldest).total_seconds()) if oldest else 0
+        detail = f"{len(seeds)} seed(s) wait to be taken in; the oldest was captured {waited} day(s) ago."
+        if waited > SEED_WAIT_DAYS:
+            out.append(_check("inbox", WARN, detail,
+                              "Research them with the brutal-scholar:idea-pipeline skill, or set up the "
+                              "brutal-scholar:idea-runner skill to do it while you are away."))
+        else:
+            out.append(_check("inbox", PASS, detail))
+    today = q["today"]
+    started = [w for w in waiting if w.get("starts_run")]
+    detail = (f"Today {today['full_runs_started']} of {today['budget']} full idea run(s) started; "
+              f"{len(waiting)} item(s) wait ({len(started)} would start a new run).")
+    if today["budget"] <= 0 and started:
+        out.append(_check("idea-queue", WARN, detail + " The daily budget is 0, so no new run can start.",
+                          "Set a budget, for example `brutal-scholar config set idea_daily_runs 3`."))
+    elif started and not q["may_start_full_run"]:
+        out.append(_check("idea-queue", PASS, detail + " Today's budget is spent; the rest wait for tomorrow."))
+    else:
+        out.append(_check("idea-queue", PASS, detail))
+    return out
+
+
+def _newest(files) -> float:
+    best = 0.0
+    for f in files:
+        try:
+            best = max(best, f.stat().st_mtime)
+        except OSError:
+            continue
+    return best
+
+
+def check_board(p: Probes, paths: DataPaths) -> dict:
+    """When the board was last built, against the newest record it shows (file times only)."""
+    root = paths.root
+    newest = _newest([*root.glob("projects/*/project.md"), *root.glob("experiments/exp-*.md"),
+                      paths.watch_list, *root.glob("ideas/idea-*/idea.md"), *root.glob("reviews/*/*/review.json")])
+    built_file = paths.board / "board.json"
+    try:
+        built = built_file.stat().st_mtime
+    except OSError:
+        built = None
+    if built is None:
+        if not newest:
+            return _check("board", PASS, "Nothing to show on the research board yet.")
+        return _check("board", WARN, "The research board has never been built.",
+                      "Run the brutal-scholar:board skill, or `brutal-scholar board build`.")
+    when = _day_text(datetime.fromtimestamp(built, timezone.utc))
+    if newest > built + 1:
+        return _check("board", WARN, f"The research board was built {when}, before the latest change to your "
+                                     f"records ({_day_text(datetime.fromtimestamp(newest, timezone.utc))}).",
+                      "Rebuild it with `brutal-scholar board build`; the brutal-scholar:board skill also "
+                      "republishes the artifact.")
+    return _check("board", PASS, f"The research board was built {when} and is up to date.")
+
+
+def check_outbound_log(p: Probes, paths: DataPaths) -> dict:
+    """Every request that leaves is logged in logs/outbound.jsonl, every send in logs/sent.jsonl."""
+    if not paths.logs.is_dir():
+        if p.is_writable(paths.root):
+            return _check("outbound-log", PASS, "The logs folder is created with the first request.")
+        return _check("outbound-log", FAIL, "The logs folder is missing and the data folder cannot be written.",
+                      "Fix the data folder's permissions.")
+    if not p.is_writable(paths.logs):
+        return _check("outbound-log", FAIL, "The logs folder cannot be written, so requests and sends could not "
+                                            "be logged.", f"Fix the permissions of {show(paths.logs)}.")
+    for log in (paths.outbound_log, paths.sent_log):
+        if log.is_file() and not p.can_append(log):
+            return _check("outbound-log", FAIL, f"logs/{log.name} cannot be written, so requests and sends could "
+                                                "not be logged.",
+                          f"Fix the file's permissions (is it read-only?): {show(log)}.")
+    size = 0
+    try:
+        size = paths.outbound_log.stat().st_size
+    except OSError:
+        pass
+    return _check("outbound-log", PASS, "The outbound log and the send log can be written"
+                                        + (f" (outbound.jsonl: {human_size(size)})." if size else "."))
+
+
+def _guarded(id: str, fn, *args) -> list[dict]:
+    """Run one check; anything it raises becomes a warning with that check's id."""
+    try:
+        out = fn(*args)
+    except Exception as exc:          # a broken library or an odd file is a finding, never a crash
+        return [_check(id, WARN, f"This check could not run: {type(exc).__name__}: {_short(exc, 200)}",
+                       f"Run `brutal-scholar doctor` again; if it repeats, the brutal-scholar:report-issue skill "
+                       "drafts an issue.")]
+    return out if isinstance(out, list) else [out]
+
+
+# --- harness and edition -------------------------------------------------------------------------
+
 def guess_harness(names: list[str]) -> tuple[str, list[str]]:
-    """("claude-code" | "other", the variable names that say so). A guess from names alone."""
-    evidence = sorted(n for n in names
-                      if n.upper() == "CLAUDECODE" or n.upper().startswith(("CLAUDE_CODE_", "CLAUDE_PLUGIN_",
-                                                                             "CLAUDE_PROJECT_")))
-    harness = "claude-code" if evidence else "other"
-    keyish = set(key_like_names({e: "" for e in evidence}))
-    return harness, [n for n in evidence if n not in keyish]
+    """("claude-code" | "cursor" | "codex" | "other", the variable names that say so). From names alone."""
+    def seen(test) -> list[str]:
+        return sorted(n for n in names if test(n.upper()))
+    candidates = (
+        ("claude-code", seen(lambda u: u == "CLAUDECODE" or u.startswith(("CLAUDE_CODE_", "CLAUDE_PLUGIN_",
+                                                                           "CLAUDE_PROJECT_")))),
+        ("cursor", seen(lambda u: u.startswith("CURSOR_"))),
+        ("codex", seen(lambda u: u.startswith("CODEX_"))),
+    )
+    for harness, evidence in candidates:
+        if evidence:
+            keyish = set(key_like_names({e: "" for e in evidence}))
+            return harness, [n for n in evidence if n not in keyish]
+    return "other", []
 
 
 def check_harness(p: Probes) -> tuple[dict, str, str]:
     harness, evidence = guess_harness(p.environ_names())
+    seen = f" Seen: {', '.join(evidence[:3])}." if evidence else ""
     if harness == "claude-code":
-        detail = ("Running under Claude Code: full edition. Every part of brutal-scholar can run here."
-                  + (f" Seen: {', '.join(evidence[:3])}." if evidence else ""))
+        detail = "Running under Claude Code: full edition. Every part of brutal-scholar can run here." + seen
         return _check("harness", PASS, detail), harness, "full"
-    detail = ("No Claude Code session was detected (a guess from variable names): lite edition. The command "
-              "and library search work in any shell; the persona panel, the board, connectors and "
-              "background runs need Claude Code.")
+    if harness in ("cursor", "codex"):
+        detail = (f"Running under {HARNESS_NAMES[harness]} (a guess from variable names): lite edition. "
+                  f"{LITE_WORKS[0].upper() + LITE_WORKS[1:]} work here; {LITE_NEEDS_CLAUDE}." + seen)
+        return _check("harness", PASS, detail), harness, "lite"
+    detail = ("No Claude Code, Cursor or Codex session was detected (a guess from variable names): lite edition. "
+              f"The command and {LITE_WORKS} work in any agent; {LITE_NEEDS_CLAUDE}.")
     return _check("harness", PASS, detail), harness, "lite"
 
 
 # --- the whole run -----------------------------------------------------------------------------
+
+def _record_checks(p: Probes, root: Path) -> list[dict]:
+    """The checks of the data folder's records: config, personas, venues, ideas, board, logs."""
+    paths = DataPaths(root)
+    out: list[dict] = []
+    box: dict = {"cfg": None, "doc": None}
+
+    def config_step():
+        check, box["cfg"] = check_config(paths)
+        return check
+
+    def watch_step():
+        check, box["doc"] = check_watch_list(paths)
+        return check
+
+    out += _guarded("config", config_step)
+    cfg = box["cfg"]          # None when config.json could not be read at all: every check copes
+    out += _guarded("personas", check_personas, p, paths, cfg)
+    out += _guarded("watch-list", watch_step)
+    doc = box["doc"]
+    out += _guarded("venue-cache", check_venue_cache, p, paths, cfg, len(doc["venues"]) if doc else 0)
+    out += _guarded("deadlines", check_deadlines, p, paths, doc)
+    out += _guarded("drop-folder", check_drop_folder, paths, cfg)
+    out += _guarded("idea-queue", check_ideas, p, paths, cfg)
+    out += _guarded("board", check_board, p, paths)
+    out += _guarded("outbound-log", check_outbound_log, p, paths)
+    return out
+
 
 def run_checks(probes: Probes | None = None, data_dir: str | None = None) -> dict:
     """Run every check. Never raises for a failing check and never touches the network."""
@@ -514,14 +884,50 @@ def run_checks(probes: Probes | None = None, data_dir: str | None = None) -> dic
     checks.append(check_model(p))
     if root is not None:
         checks.append(check_index(p, root))
+        checks += _record_checks(p, root)
+    else:
+        checks += _guarded("personas", check_personas, p, None, None)
     checks += check_keys(p)
     harness_check, harness, edition = check_harness(p)
     checks.append(harness_check)
     counts = {s: sum(1 for c in checks if c["status"] == s) for s in (PASS, WARN, FAIL)}
     status = FAIL if counts[FAIL] else WARN if counts[WARN] else PASS
+    notes = [dict(n) for n in NOTES] if harness == "claude-code" else [
+        {"id": "connectors", "detail": f"Connectors, the board artifact and background runs need Claude Code; "
+                                       f"this {HARNESS_NAMES[harness]} session has the lite edition."}]
     return {"status": status, "summary": counts, "harness": harness,
             "edition": f"{edition} edition", "data_dir": show(root) if root is not None else None,
-            "checks": checks}
+            "checks": checks, "notes": notes}
+
+
+# --- for an issue report: the home folder as ~ -------------------------------------------------
+
+def _home_forms(home: str) -> list[str]:
+    text = str(home).rstrip("/\\")
+    forms = {text, text.replace("\\", "/"), text.replace("/", "\\")}
+    return sorted((f for f in forms if len(f) > 1), key=len, reverse=True)
+
+
+def redact_home(value, home: str | None = None):
+    """`value` with the home folder written as ~ in every string, at any depth.
+
+    For the issue report: a path under the user's home folder names the user. Only a
+    whole folder name matches (C:/Users/jane does not touch C:/Users/janet).
+    """
+    home = str(home if home is not None else Path.home())
+    flags = re.IGNORECASE if sys.platform == "win32" or re.match(r"^[A-Za-z]:", home) else 0
+    pattern = re.compile("(?:" + "|".join(re.escape(f) for f in _home_forms(home)) + r")(?![^/\\\s'\"`),;:\]}])",
+                         flags)
+
+    def walk(v):
+        if isinstance(v, str):
+            return pattern.sub("~", v)
+        if isinstance(v, dict):
+            return {walk(k): walk(x) for k, x in v.items()}
+        if isinstance(v, (list, tuple)):
+            return [walk(x) for x in v]
+        return v
+    return walk(value)
 
 
 def mark_installed(version: str, package_version: str | None = None) -> dict:
