@@ -21,13 +21,18 @@ def verdict(strength, a, b):
 
 
 def judge_round(folder, rnd, strength, judges=("panel",)):
-    results = []
+    results, even = [], []
     for p in rnd["pairs"]:
         w = verdict(strength, p["a"], p["b"])
         for j in judges:
             results.append({"a": p["a"], "b": p["b"], "winner": w, "criteria": {c: w for c in T.CRITERIA},
                             "why": f"{j} preferred the stronger one.", "judge": j})
-    return T.record(folder, results)
+        if w == "tie":          # every criterion tied: an even split, which the area chair rules
+            even.append({"a": p["a"], "b": p["b"], "winner": "tie", "why": "Equally strong."})
+    out = T.record(folder, results)
+    if even:
+        T.rule(folder, even)
+    return out
 
 
 def run_all(folder, n, strength=None, judges=("panel",)):
@@ -107,28 +112,32 @@ def test_ties_count_half_and_share_a_rank(tmp_path):
         rnd, _ = T.pair(tmp_path)
         T.record(tmp_path, [{"a": p["a"], "b": p["b"], "winner": "tie", "criteria": {c: "tie" for c in T.CRITERIA},
                              "why": "even"} for p in rnd["pairs"]])
+        # Every criterion tied is an even split: the area chair rules, here a tie.
+        T.rule(tmp_path, [{"a": p["a"], "b": p["b"], "winner": "tie", "why": "even"} for p in rnd["pairs"]])
     st = T.standings(tmp_path)
     assert {r["elo"] for r in st["standings"]} == {T.INITIAL}
     assert [r["rank"] for r in st["standings"]] == [1, 1, 1, 1] and st["shared_ranks"] == [1]
     assert all(r["ties"] == 3 and r["score"] == 1.5 for r in st["standings"])
 
 
-def test_several_judges_win_by_majority_and_score_by_their_share(tmp_path):
+def test_several_judges_win_by_the_majority_on_each_criterion_then_by_more_criteria(tmp_path):
     T.new(tmp_path, cands(2))
     T.pair(tmp_path)
-    crit = {"distance": "a", "feasibility": "b", "impact": "a", "fun": "tie", "defensibility": "b"}
+    crit = {"distance": "a", "feasibility": "b", "impact": "a", "fun": "tie", "defensibility": "a"}
     T.record(tmp_path, [
         {"a": "c1", "b": "c2", "winner": "a", "criteria": crit, "why": "x", "judge": "mathematician"},
-        {"a": "c1", "b": "c2", "winner": "a", "criteria": crit, "why": "y", "judge": "historian"},
-        {"a": "c1", "b": "c2", "winner": "b", "criteria": {**crit, "fun": "b"}, "why": "z", "judge": "reviewer-2"},
+        {"a": "c1", "b": "c2", "criteria": {**crit, "impact": "b"}, "why": "y", "judge": "historian"},
+        {"a": "c1", "b": "c2", "winner": "b", "criteria": {**crit, "fun": "b", "distance": "b", "defensibility": "b"},
+         "why": "z", "judge": "reviewer-2"},
     ])
     st = T.standings(tmp_path)
     c1 = st["standings"][0]
     assert c1["id"] == "c1" and c1["wins"] == 1
-    assert c1["elo"] == round(T.INITIAL + T.K * (2 / 3 - 0.5), 1)
+    assert c1["elo"] == T.INITIAL + T.K / 2, "Elo scores the pair's result"
     assert c1["criteria"]["distance"]["won"] == 1 and c1["criteria"]["feasibility"]["lost"] == 1
     assert c1["criteria"]["fun"]["lost"] == 1, "fun: tie, tie, b gives b the majority share"
     assert c1["opponents"] == [{"id": "c2", "round": 1, "result": "won", "judges": 3}]
+    assert st["results"][0]["won"] == {"a": 3, "b": 2} and st["results"][0]["dissent"] == ["historian", "reviewer-2"]
 
 
 def test_odd_count_gives_the_bye_to_the_lowest_placed_who_has_not_had_one(tmp_path):
@@ -145,7 +154,7 @@ def test_odd_count_gives_the_bye_to_the_lowest_placed_who_has_not_had_one(tmp_pa
 def test_pair_is_refused_while_a_result_is_missing_and_standings_list_the_open_pairs(tmp_path):
     T.new(tmp_path, cands(4))
     rnd, _ = T.pair(tmp_path)
-    T.record(tmp_path, [{"a": "c1", "b": "c2", "winner": "b", "criteria": ALL, "why": "x"}])
+    T.record(tmp_path, [{"a": "c1", "b": "c2", "winner": "a", "criteria": ALL, "why": "x"}])
     with pytest.raises(T.RoundOpen) as exc:
         T.pair(tmp_path)
     assert "1 of 2" in exc.value.message and exc.value.fix
@@ -158,27 +167,32 @@ def test_a_result_given_the_other_way_round_is_turned_to_the_pairs_order(tmp_pat
     T.new(tmp_path, cands(2))
     T.pair(tmp_path)
     T.record(tmp_path, [{"a": "c2", "b": "c1", "winner": "a",
-                         "criteria": {"distance": "a", "feasibility": "b"}, "why": "x"}])
+                         "criteria": {"distance": "a", "feasibility": "b", "impact": "a", "fun": "tie",
+                                      "defensibility": "tie"}, "why": "x"}])
     state = T.load(tmp_path)
     j = state["rounds"][0]["judgments"][0]
     assert (j["a"], j["b"], j["winner"]) == ("c1", "c2", "b")
-    assert j["criteria"] == {"distance": "b", "feasibility": "a"}
+    assert j["criteria"] == {"distance": "b", "feasibility": "a", "impact": "b", "fun": "tie", "defensibility": "tie"}
     assert T.standings(tmp_path)["standings"][0]["id"] == "c2"
 
 
 def test_a_winner_may_be_named_by_id(tmp_path):
     T.new(tmp_path, cands(2))
     T.pair(tmp_path)
-    T.record(tmp_path, [{"a": "c1", "b": "c2", "winner": "c2", "criteria": {"impact": "c1"}, "why": "x"}])
+    T.record(tmp_path, [{"a": "c1", "b": "c2", "winner": "c2", "why": "x",
+                         "criteria": {"distance": "c2", "feasibility": "c2", "impact": "c1", "fun": "tie",
+                                      "defensibility": "tie"}}])
     j = T.load(tmp_path)["rounds"][0]["judgments"][0]
-    assert j["winner"] == "b" and j["criteria"] == {"impact": "a"}
+    assert j["winner"] == "b" and j["criteria"]["impact"] == "a" and j["criteria"]["distance"] == "b"
 
 
 @pytest.mark.parametrize("result, problem", [
     ({"a": "c1", "b": "c3", "winner": "a", "criteria": ALL, "why": "x"}, "not a pair of round 1"),
     ({"a": "c1", "b": "c2", "winner": "maybe", "criteria": ALL, "why": "x"}, "winner"),
     ({"a": "c1", "b": "c2", "winner": "a", "criteria": {"beauty": "a"}, "why": "x"}, "unknown criteria"),
-    ({"a": "c1", "b": "c2", "winner": "a", "criteria": {"fun": "x"}, "why": "x"}, "fun"),
+    ({"a": "c1", "b": "c2", "winner": "a", "criteria": {**ALL, "fun": "x"}, "why": "x"}, "fun"),
+    ({"a": "c1", "b": "c2", "winner": "b", "criteria": ALL, "why": "x"}, "own criteria"),
+    ({"a": "c1", "b": "c2", "winner": "a", "criteria": {"fun": "a"}, "why": "x"}, "no verdict on distance"),
     ({"a": "c1", "b": "c2", "winner": "a", "criteria": ALL, "why": "  "}, "no reason"),
     ({"a": "c1", "b": "c2", "winner": "a", "criteria": "all a", "why": "x"}, "not an object"),
 ])
@@ -201,14 +215,6 @@ def test_a_judge_may_not_judge_the_same_pair_twice(tmp_path):
         T.record(tmp_path, [one])
     T.record(tmp_path, [{**one, "judge": "practitioner"}])
     assert len(T.load(tmp_path)["rounds"][0]["judgments"]) == 2
-
-
-def test_missing_criteria_are_a_warning(tmp_path):
-    T.new(tmp_path, cands(2))
-    T.pair(tmp_path)
-    summary, warnings = T.record(tmp_path, [{"a": "c1", "b": "c2", "winner": "a", "criteria": {"fun": "a"},
-                                             "why": "x"}])
-    assert summary["missing"] == [] and "distance" in warnings[0]
 
 
 def test_record_before_any_round_is_refused(tmp_path):
@@ -263,8 +269,9 @@ def test_new_refuses_bad_candidates(tmp_path, raw, problem):
 
 def test_new_keeps_extra_fields_and_accepts_a_wrapped_list(tmp_path):
     state = T.new(tmp_path, {"candidates": [{"id": "seed", "title": "The seed", "by": "seed"},
-                                            {"id": "c1", "title": "Bolder", "by": "mad-scientist"}]})
-    assert state["candidates"][1]["by"] == "mad-scientist" and state["planned_rounds"] == 1
+                                            {"id": "c1", "title": "Bolder", "proposed_by": "mad-scientist"}]})
+    assert state["candidates"][0]["by"] == "seed" and state["planned_rounds"] == 1
+    assert state["candidates"][1]["proposed_by"] == ["mad-scientist"] and state["format"] == 2
 
 
 def test_new_refuses_to_overwrite_without_replace(tmp_path):

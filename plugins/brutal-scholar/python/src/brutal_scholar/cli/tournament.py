@@ -3,10 +3,13 @@
 A Swiss tournament with Elo ratings over idea candidates; the judging is done by
 the persona panel, this only keeps the schedule and the arithmetic.
 
-    tournament new <dir> --candidates <file|-> [--replace]   [{id, title}], Elo 1000 each, into <dir>/tournament.json
-    tournament pair <dir>                     the next Swiss round; refused while a pair has no result
-    tournament record <dir> [--from -|FILE]   [{a, b, winner, criteria, why, judge}]; several judges per pair allowed
-    tournament standings <dir>                the ranking by Elo, tallies, whether the planned rounds are done
+    tournament new <dir> --candidates <file|-> [--replace]   [{id, title, proposed_by}], Elo 1000 each
+    tournament pair <dir>                     the next Swiss round, with each pair's recused judges;
+                                              refused while a pair has no result or awaits the chair
+    tournament record <dir> [--from -|FILE]   [{a, b, criteria, why, judge}]: all five criteria; the command
+                                              computes every winner, and refuses a `winner` that contradicts them
+    tournament rule <dir> [--from -|FILE]     [{a, b, winner, why}]: the area chair on split pairs only
+    tournament standings <dir>                the ranking by Elo, tallies, results, whether the planned rounds are done
 """
 from ._stub import actions
 
@@ -21,9 +24,12 @@ def register(sub, common):
     for name in ("pair", "standings"):
         x = s.add_parser(name, parents=[common])
         x.add_argument("dir")
-    r = s.add_parser("record", parents=[common], help="results of one round, as JSON")
+    r = s.add_parser("record", parents=[common], help="the judges' per-criterion verdicts, as JSON")
     r.add_argument("dir")
     r.add_argument("--from", dest="source", default="-", help="- for standard input (default), or a JSON file")
+    u = s.add_parser("rule", parents=[common], help="the area chair's ruling on split pairs, as JSON")
+    u.add_argument("dir")
+    u.add_argument("--from", dest="source", default="-", help="- for standard input (default), or a JSON file")
 
 
 def _read_json(source: str):
@@ -64,11 +70,12 @@ def run(args, ctx):
         state = t.load(args.dir)
         titles = {c["id"]: c["title"] for c in state["candidates"]}
         return {"round": rnd["round"], "planned_rounds": state["planned_rounds"],
-                "pairs": [{"a": p["a"], "b": p["b"], "a_title": titles[p["a"]], "b_title": titles[p["b"]]}
-                          for p in rnd["pairs"]],
+                "pairs": [{"a": p["a"], "b": p["b"], "a_title": titles[p["a"]], "b_title": titles[p["b"]],
+                           "recused": t.recused(state, p["a"], p["b"])} for p in rnd["pairs"]],
                 "bye": rnd["bye"], "last_planned": rnd["round"] >= state["planned_rounds"]}
-    if args.action == "record":
-        summary, warnings = t.record(args.dir, _read_json(args.source))
+    if args.action in ("record", "rule"):
+        do = t.record if args.action == "record" else t.rule
+        summary, warnings = do(args.dir, _read_json(args.source))
         for w in warnings:
             ctx.warn(w)
         return summary
