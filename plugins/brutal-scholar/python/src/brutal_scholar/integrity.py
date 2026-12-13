@@ -16,12 +16,15 @@ found first. Four checks, written to `<review>/integrity.json`:
   (zero-width characters removed), in the hidden text, the visible text and the
   LaTeX source including its comments.
 * references, from the LaTeX project's .bib (cited keys only) or .bbl, else from
-  the PDF's references section. Each is checked against the library first, then by
-  its DOI or arXiv ID, then Crossref's bibliographic query, then OpenAlex's title
-  search: `verified`, `mismatch` (with what differs), `not-found`, `deferred`
-  (embargo, offline, budget, a source down) or `not-checked` (a web page or
-  software, or nothing to look up). Only reference metadata leaves the machine,
-  and every request is written to `<review>/outbound.jsonl`.
+  the PDF's references section (split where each author list begins, numbered or
+  not). Each is checked cheapest first, to save the small OpenAlex budget: the
+  library, its arXiv ID at arXiv, its DOI at Crossref, Crossref's bibliographic
+  query, and OpenAlex last. `verified` needs the titles at least 90 alike and the
+  same first author, and a proceedings volume or journal never verifies a paper;
+  otherwise `mismatch` (with what differs), `not-found`, `deferred` (embargo,
+  offline, budget, a source down) or `not-checked` (a web page or software, or
+  nothing to look up). Only reference metadata leaves the machine, every request
+  is written to `<review>/outbound.jsonl`, and the OpenAlex units spent are reported.
 
 Under an embargo no transport is built at all: zero requests.
 
@@ -607,10 +610,24 @@ class Ref:
 _CITE = re.compile(r"\\(?:no)?(?:cite|citep|citet|citealp|citealt|citeauthor|citeyear|citeyearpar|parencite|textcite|"
                    r"autocite|footcite|fullcite|smartcite|supercite|Cite|Citep|Citet|Parencite|Textcite|Autocite)"
                    r"\*?\s*(?:\[[^\]]*\]\s*){0,2}\{([^{}]+)\}")
-_YEAR = re.compile(r"\b(1[89]\d{2}|20\d{2})\b")
-_ARXIV_ANY = re.compile(r"(?:arxiv(?:\.org/(?:abs|pdf)/|\s*:\s*|\s+preprint\s+arxiv\s*:\s*|\s+))"
-                        r"(\d{4}\.\d{4,5}|[a-z][a-z-]*(?:\.[a-z]{2})?/\d{7})", re.I)
+# A year, also with a disambiguating letter ("2024b"); never the first digits of an arXiv ID ("2012.12345").
+_YEAR = re.compile(r"(?<![\w.])(1[89]\d{2}|20\d{2})[a-z]?(?!\w|\.\d)")
+_YEAR_TOKEN = re.compile(r"^\(?(?:1[89]|20)\d{2}[a-z]?\)?[.,:;]?$")
+# An arXiv ID however a reference list writes it: "arXiv:2310.12345", "arXiv preprint arXiv:2310.12345",
+# "ArXiv preprint, abs/2310.12345", "CoRR abs/2310.12345", "arxiv.org/abs/2310.12345v2", "10.48550/arXiv.2310.12345".
+# No two whitespace quantifiers stand next to each other (each optional word takes its own trailing
+# whitespace), so a crafted run of "arxiv preprint preprint ..." cannot make it backtrack.
+_ARXIV_ANY = re.compile(r"(?:\barxiv(?:\.org/(?:abs|pdf)/|\s*(?:(?:preprints?|e-?prints?|technical\s+report)\s*)?"
+                        r"(?:[,:.]\s*)?(?:arxiv\s*(?:[:.]\s*)?)?(?:abs/)?)|\bcorr\b[\s,:]*(?:abs/)?|\babs/)"
+                        r"(\d{4}\.\d{4,5}|[a-z][a-z-]*(?:\.[a-z]{2})?/\d{7})(?!\d)", re.I)
+_ARXIV_DOI = re.compile(r"^10\.48550/arxiv\.(.+?)(?:v\d+)?$", re.I)
 _DOI_ANY = re.compile(r"\b(10\.\d{4,9}/[^\s\"<>{},]+)", re.I)
+SCAN_MAX = 2000                  # the most of one reference's text an identifier pattern reads
+
+
+def _scannable(text: str | None) -> str:
+    """Text for the identifier patterns: whitespace collapsed, at most SCAN_MAX characters."""
+    return re.sub(r"\s+", " ", text or "")[:SCAN_MAX]
 _WEBBY = re.compile(r"github\.com|gitlab\.com|huggingface\.co/(?!papers)|\baccessed\b|\bretrieved\b|\bsoftware\b|"
                     r"\bonline\]|\bweb page\b|\bblog\b", re.I)
 
@@ -658,7 +675,8 @@ def refs_from_bib(bib_paths: list[str], cited: list[str]) -> list[Ref]:
                                    or re.fullmatch(r"\d{4}\.\d{4,5}(v\d+)?", eprint)):
                         arxiv = re.sub(r"v\d+$", "", eprint)
                     if not arxiv:
-                        m = _ARXIV_ANY.search(" ".join(f.get(x, "") for x in ("url", "journal", "note", "howpublished")))
+                        m = _ARXIV_ANY.search(_scannable(" ".join(f.get(x, "") for x in (
+                            "url", "journal", "volume", "note", "howpublished", "booktitle"))))
                         arxiv = m.group(1) if m else None
                     venue = clean_tex(f.get("booktitle") or f.get("journal") or f.get("journaltitle")
                                       or f.get("publisher") or f.get("howpublished") or "")
@@ -713,8 +731,8 @@ def refs_from_bbl(path: str) -> list[Ref]:
         authors_txt = blocks[0] if blocks else ""
         title = blocks[1].rstrip(".") if len(blocks) > 1 else ""
         authors = [a.strip() for a in re.split(r",\s*(?:and\s+)?|\s+and\s+", authors_txt.rstrip(".")) if a.strip()]
-        doi = _DOI_ANY.search(m.group(2))
-        arx = _ARXIV_ANY.search(raw)
+        doi = _DOI_ANY.search(_scannable(m.group(2)))
+        arx = _ARXIV_ANY.search(_scannable(raw))
         refs.append(Ref(n=len(refs) + 1, key=m.group(1).strip(), title=title, authors=authors[:20],
                         year=_year(" ".join(blocks[2:]) or raw), venue=" ".join(blocks[2:])[:200],
                         doi=normalise_doi(doi.group(1).rstrip(".")) if doi else None,
@@ -723,56 +741,233 @@ def refs_from_bbl(path: str) -> list[Ref]:
 
 
 _REF_HEAD = re.compile(r"^\s*(?:\d{1,2}\.?\s*|[IVX]{1,4}\.?\s*)?(?:references|bibliography|literature cited|works cited|"
-                       r"references and notes)\s*:?\s*$", re.I)
+                       r"references and notes)\s*(?::\s*)?$", re.I)
 _REF_STOP = re.compile(r"^\s*(?:appendix|appendices|supplementary material|supplemental material|checklist|"
                        r"neurips paper checklist)\b", re.I)
+# An appendix heading such as "A Proofs" or "B Additional Experiments" ends the list too (case-sensitive,
+# short, and only after a line that can end a reference, so a wrapped title line is never taken for one).
+_LETTER_HEAD = re.compile(r"^[A-H]\.?\s+(?:Appendix|Appendices|Proofs?|Additional|Supplementary|Experimental|"
+                          r"Implementation|Hyperparameters?|Omitted|Extended|Further|More|Details)\b[^.,]{0,50}$")
 _NUM_BRACKET = re.compile(r"^\s*\[(\d{1,3})\]\s*")
 _NUM_DOT = re.compile(r"^\s*(\d{1,3})\.\s+(?=[A-Z\u00C0-\u024F])")
-_AUTHOR_START = re.compile(r"^[A-Z\u00C0-\u024F][\w'\u2019\-]+(?:,\s+(?:[A-Z]\.|[A-Z][a-z]+)|\s+[A-Z][\w'\-]+,|"
-                           r"\s+[A-Z]\.\s|\s+(?:and|&)\s)")
+_NUMBER_GAP = 10                 # a numbered list may skip this many labels pypdf lost, and still follow on
+_LOOKAHEAD_LINES = 12            # an author list can run over many lines before its year
+_LOOKAHEAD_CHARS = 1200
+RAW_MAX = 2000                   # one reference's text is cut here: nothing real is longer
+
+# Words that join names, or are part of one: never a reason to say a run of words is not a list of names.
+_NAME_GLUE = frozenset("and & et al others van von de der den del della dei di da du le la los las dos das do y "
+                       "bin ibn el ten ter zu".split())
+# A reference never starts with these: they open a venue, an identifier or a note.
+_NOT_A_NAME = frozenset("in proc proceedings advances journal transactions arxiv corr available accessed retrieved "
+                        "url doi pages vol volume see".split())
+_VENUE_START = re.compile(r"^(?:In\s|In:|Proc\.?\s|Proceedings\b|Advances\s+in\b|[Aa]r[Xx]iv\b|Journal\s+of\b|CoRR\b|"
+                          r"Transactions\b)")
+_INITIAL_END = re.compile(r"(?:^|[\s\-.(])[A-Z\u00C0-\u024F]$")
+_INNER_LABEL = re.compile(r"(?:^|\s)\[(\d{1,4})\]\s+(?=\S)")
+_FULL_STOP = re.compile(r"\.(?=\s|$)")
+_YEAR_NEXT = re.compile(r"\s*\(?(?:1[89]|20)\d{2}[a-z]?\)?(?:[.,:;]|\s|$)")
+_YEAR_LAST = re.compile(r"[,(]\s*(?:1[89]|20)\d{2}[a-z]?\)?$")
+
+
+def _join_lines(parts: list[str], limit: int = RAW_MAX) -> str:
+    """Lines as one text of at most `limit` characters; a word broken at a line end ("Pik-" + "tus") is put
+    back together."""
+    out: list[str] = []
+    size = 0
+    for p in parts:
+        if size >= limit:
+            break
+        p = p[:limit]
+        if out and out[-1].endswith("-") and p[:1].islower():
+            out[-1] = out[-1][:-1] + p
+        else:
+            out.append(p)
+        size += len(p) + 1
+    return " ".join(out)[:limit]
+
+
+def _lead(text: str) -> tuple[str, str] | None:
+    """(the first sentence, the rest): up to the first full stop that is not an initial's ("Jack W. Rae")."""
+    for m in _FULL_STOP.finditer(text):
+        if _INITIAL_END.search(text, max(0, m.start() - 3), m.start()):     # only the letters before this stop
+            continue
+        return text[:m.start()], text[m.end():]
+    return None
+
+
+def _namey(text: str) -> bool:
+    """Does this read as a list of people's names, or one group's name ("OpenAI", "Gemini Team")?"""
+    text = text.strip(" ,;")
+    if not text or len(text) > 1500:
+        return False
+    tokens = [t.strip(".,;:()[]\"'\u2019\u2018") for t in text.split()]
+    tokens = [t for t in tokens if t]
+    if not tokens or tokens[0].lower() in _NOT_A_NAME:
+        return False
+    for t in tokens:
+        if t.lower() in _NAME_GLUE:
+            continue
+        if any(ch.isdigit() for ch in t):
+            return False
+        first = next((ch for ch in t if ch.isalpha()), "")
+        if not first or not first.isupper():
+            return False
+    return True
+
+
+def _author_year_start(text: str) -> bool:
+    """Does `text` open with an author list and then the year (ACL "Names. 2024.", APA "Names (2024).",
+    Harvard "Names, 2024.")?"""
+    lead = _lead(text[:_LOOKAHEAD_CHARS])
+    if lead is None:
+        return False
+    head, rest = lead
+    if _YEAR_NEXT.match(rest) and _namey(head):
+        return True
+    m = _YEAR_LAST.search(head)
+    return bool(m) and _namey(head[:m.start()])
+
+
+def _names_first_start(text: str) -> bool:
+    """Does `text` open with an author list ending in a full stop, the title next (plainnat: NeurIPS, ICML)?"""
+    lead = _lead(text[:_LOOKAHEAD_CHARS])
+    if lead is None or not _namey(lead[0]):
+        return False
+    head = lead[0]
+    if "," in head or re.search(r"\s(?:and|&)\s", head):
+        return True
+    return 2 <= len([t for t in head.split() if t.lower() not in _NAME_GLUE]) <= 3      # one author
+
+
+def _can_end(line: str) -> bool:
+    """Can a reference end with this line? (A full stop that is not an initial's, a bracket, a URL or DOI.)"""
+    s = line.rstrip()[-300:]                             # only its end matters
+    if re.search(r"(?:https?://|doi\.org/|\b10\.\d{4,9}/)\S+$", s):
+        return True
+    if not re.search(r"[.?!)\]]$", s):
+        return False
+    if s.endswith(".") and (_INITIAL_END.search(s[:-1])
+                            or re.search(r"\b(?:et al|Proc|Conf|Vol|vol|pp|No|eds?|Jr|Int|Trans|Univ|Dept)$", s[:-1])):
+        return False
+    return True
 
 
 def _split_numbered(lines: list[str], rx) -> list[str]:
-    entries, cur, expect = [], [], 1
+    """Entries of a list numbered [1], [2], ... or 1., 2., ...
+
+    A label opens an entry when its number follows the last one, even after pypdf lost a few labels; a
+    bracketed label that pypdf put in the middle of a line ("... 1952. [6] Next Author") opens one too.
+    """
+    entries, cur, last = [], [], 0
     for line in lines:
         m = rx.match(line)
-        if m and int(m.group(1)) in (expect, expect + 1) or (m and not entries and not cur):
+        n = int(m.group(1)) if m else 0
+        if m and (last < n <= last + _NUMBER_GAP or (not entries and not cur)):
             if cur:
-                entries.append(" ".join(cur))
-            cur = [line[m.end():]]
-            expect = int(m.group(1)) + 1
-        elif cur:
-            cur.append(line)
+                entries.append(_join_lines(cur))
+            cur, last, line = [], n, line[m.end():]
+        elif not cur:
+            continue
+        if rx is _NUM_BRACKET:
+            pos = 0
+            for inner in _INNER_LABEL.finditer(line):        # one pass over the line, whatever its length
+                if inner.start() < pos or int(inner.group(1)) != last + 1:
+                    continue
+                entries.append(_join_lines(cur + [line[pos:inner.start()]]))
+                cur, last, pos = [], last + 1, inner.end()
+            line = line[pos:]
+        cur.append(line)
     if cur:
-        entries.append(" ".join(cur))
+        entries.append(_join_lines(cur))
     return entries
 
 
+def _split_by_authors(lines: list[str]) -> list[str]:
+    """Entries of an unnumbered list, each found where its author list begins.
+
+    A line opens an entry when the line before it can end one and the line (with the next few) reads as
+    an author list. Author-year lists (ACL, APA, Harvard) are told by the year right after the names,
+    which a wrapped title or venue line never has; when most entries look like that, only that counts.
+    Otherwise (plainnat), names ending in a full stop count, and a piece that turns out to be names alone
+    is joined to the entry after it (the title line of the same reference had looked like names).
+    """
+    def ahead(i: int) -> str:
+        return re.sub(r"\s+", " ", _join_lines(lines[i:i + _LOOKAHEAD_LINES], _LOOKAHEAD_CHARS))
+
+    candidates = [i for i in range(1, len(lines)) if _can_end(lines[i - 1])]
+    author_year = [i for i in candidates if _author_year_start(ahead(i))]
+    names_first = [i for i in candidates if _names_first_start(ahead(i))]
+    if len(author_year) >= 2 and len(author_year) * 2 >= len(names_first):
+        starts = [0] + author_year
+    else:
+        starts = sorted({0, *names_first, *author_year})
+    bounds = starts + [len(lines)]
+    entries = [_join_lines(lines[a:b]) for a, b in zip(bounds, bounds[1:])]
+    merged: list[str] = []
+    carry = ""
+    for e in entries:
+        e = f"{carry} {e}".strip()[:RAW_MAX] if carry else e
+        carry = ""
+        scan = _scannable(e)
+        if (_year(scan) is None and not _ARXIV_ANY.search(scan) and not _DOI_ANY.search(scan)
+                and _namey(scan.rstrip(". "))):
+            carry = e                                  # names alone: the rest of this reference comes next
+            continue
+        merged.append(e)
+    if carry:
+        merged.append(carry)
+    return merged
+
+
 def _guess(raw: str) -> tuple[str, list[str], int | None]:
-    """A title, the authors' family names and a year from one free-form reference."""
-    text = re.sub(r"\s+", " ", raw).strip()
+    """A title, the first author's family name and a year from one free-form reference.
+
+    A year token ("2023", "2024b") is never taken for the title.
+    """
+    text = re.sub(r"\s+", " ", (raw or "")[:RAW_MAX * 2]).strip()[:RAW_MAX]
     year = _year(text)
     title = ""
     q = re.search(r"[\u201c\"]([^\u201d\"]{8,300})[\u201d\"]", text)
     if q:
         title = q.group(1).strip().rstrip(",.")
-    if not title:
-        a = re.search(r"\(?\b(?:1[89]|20)\d{2}[a-z]?\)?[.,:]\s+(.{8,300}?)(?:\.\s|\?\s|$)", text)
-        if a and not re.match(r"^(?:In|Proc|Proceedings|Advances|arXiv|Journal)\b", a.group(1)):
+    if not title:                                        # author-year: the title follows the year
+        a = re.search(r"(?<![\w.])\(?(?:1[89]|20)\d{2}[a-z]?\)?[.,:]\s+(.{8,300}?)(?:\.\s|\?\s|$)", text)
+        if a and not _VENUE_START.match(a.group(1)) and not _YEAR_TOKEN.match(a.group(1).strip()):
             title = a.group(1).strip()
-    if not title:
+    if not title:                                        # names first: the title is the next sentence
         parts = re.split(r"(?<=[a-z0-9\)])\.\s+(?=[A-Z0-9\u00C0-\u024F])", text)
-        if len(parts) >= 2:
-            title = parts[1].strip()
-    first = re.split(r",|\band\b|&|\(|(?<!\b[A-Z])\.\s+(?=[A-Z])", text, maxsplit=1)[0].strip()
-    m = (re.match(r"^([A-Z\u00C0-\u024F][\w'\-]+),\s+[A-Z]", text)               # Vaswani, A.
-         or re.match(r"^([A-Z\u00C0-\u024F][\w'\-]+)\s+[A-Z]{1,3}\b[.,]", text))  # LeCun Y.,
-    family = m.group(1) if m else (first.split()[-1].strip(".") if first.split() else "")
+        for p in parts[1:]:
+            p = p.strip()
+            if _YEAR_TOKEN.match(p) or len(p) < 8 or _VENUE_START.match(p):
+                continue
+            title = p
+            break
+    if _YEAR_TOKEN.match(title.strip()):
+        title = ""
+    m = (re.match(r"^([A-Z\u00C0-\u024F][\w'\-]+),\s+[A-Z]", text)                       # Vaswani, A.
+         or re.match(r"^([A-Z\u00C0-\u024F][\w'\-]+)\s+(?:[A-Z]\.?){1,3}(?:,|$|\s+and\b|\s*&)", text))  # LeCun Y.,
+    if m:
+        family = m.group(1)
+    else:
+        lead = _lead(text[:_LOOKAHEAD_CHARS])
+        head = lead[0] if lead else text[:_LOOKAHEAD_CHARS]
+        first = re.split(r",|\band\b|&|\(", head, maxsplit=1)[0]
+        tokens = [t.strip(".") for t in first.split()]
+        tokens = [t for t in tokens if t and not _YEAR_TOKEN.match(t) and not re.fullmatch(r"[A-Z]", t)]
+        family = tokens[-1] if tokens else ""
     return title[:300], [family] if family else [], year
 
 
-def refs_from_pdf(pages: list[str]) -> list[Ref]:
-    """References from the text of a PDF: the section after the last references heading."""
+def _reference_lines(pages: list[str]) -> list[str]:
+    """The lines after the last references heading, without page numbers and running heads."""
+    from collections import Counter
+    edges: Counter = Counter()
+    for page in pages:
+        rows = [ln.strip() for ln in (page or "").split("\n") if ln.strip()]
+        for ln in set(rows[:2] + rows[-2:]):
+            edges[re.sub(r"\d+", "#", ln)] += 1
+    running = {k for k, n in edges.items() if n >= 3 and len(pages) >= 4}
     lines: list[str] = []
     started = False
     for page in pages:
@@ -780,12 +975,21 @@ def refs_from_pdf(pages: list[str]) -> list[Ref]:
             if _REF_HEAD.match(line):
                 lines, started = [], True                # the last such heading wins
                 continue
-            if started:
-                if _REF_STOP.match(line) and len(lines) > 3:
-                    started = False
-                    continue
-                if line.strip():
-                    lines.append(line.strip())
+            if not started:
+                continue
+            s = line.strip()
+            if len(lines) > 3 and (_REF_STOP.match(line) or (_LETTER_HEAD.match(s) and _can_end(lines[-1]))):
+                started = False
+                continue
+            if not s or re.fullmatch(r"\d{1,4}", s) or re.sub(r"\d+", "#", s) in running:
+                continue
+            lines.append(s)
+    return lines
+
+
+def refs_from_pdf(pages: list[str]) -> list[Ref]:
+    """References from the text of a PDF: the section after the last references heading."""
+    lines = _reference_lines(pages)
     if not lines:
         return []
     numbered = sum(1 for ln in lines if _NUM_BRACKET.match(ln))
@@ -794,26 +998,16 @@ def refs_from_pdf(pages: list[str]) -> list[Ref]:
     elif sum(1 for ln in lines if _NUM_DOT.match(ln)) >= 3:
         raws, how = _split_numbered(lines, _NUM_DOT), "pdf-numbered"
     else:
-        raws, cur, how = [], [], "pdf-unnumbered"
-        for ln in lines:
-            if cur and _AUTHOR_START.match(ln) and re.search(r"[.)\]]\s*$", cur[-1]):
-                raws.append(" ".join(cur))
-                cur = []
-            cur.append(ln)
-            if sum(len(c) for c in cur) > 700:
-                raws.append(" ".join(cur))
-                cur = []
-        if cur:
-            raws.append(" ".join(cur))
+        raws, how = _split_by_authors(lines), "pdf-unnumbered"
     from .identity import normalise_doi
     refs = []
     for raw in raws:
-        raw = re.sub(r"-\s+(?=[a-z])", "", re.sub(r"\s+", " ", raw)).strip()
+        raw = re.sub(r"-\s(?=[a-z])", "", re.sub(r"\s+", " ", raw[:RAW_MAX * 2])).strip()[:RAW_MAX]
         if len(raw) < 20:
             continue
         title, families, year = _guess(raw)
-        doi = _DOI_ANY.search(raw)
-        arx = _ARXIV_ANY.search(raw)
+        doi = _DOI_ANY.search(_scannable(raw))
+        arx = _ARXIV_ANY.search(_scannable(raw))
         refs.append(Ref(n=len(refs) + 1, title=title, authors=families, year=year,
                         doi=normalise_doi(doi.group(1).rstrip(".")) if doi else None,
                         arxiv=arx.group(1) if arx else None, raw=raw[:600], parsed=how))
@@ -821,8 +1015,21 @@ def refs_from_pdf(pages: list[str]) -> list[Ref]:
 
 
 # ----- checking one reference
+#
+# The lookups run cheapest first, so the day's small OpenAlex budget lasts: the library, the arXiv ID
+# (arXiv's own API), the DOI at Crossref, a Crossref bibliographic query, and OpenAlex last (a DOI there
+# is free; a title search costs one unit of the day's budget).
 
 _RANK = {"verified": 3, "mismatch": 2, "not-found": 1}
+TITLE_VERIFY_MIN = 90.0          # token-set similarity of the normalised titles a match needs
+OPENALEX_LOW = 20                # fewer title searches left today than this: say so before the scan runs
+# Record types that are a container of papers, never the paper a reference cites.
+_CONTAINER_TYPES = frozenset({"proceedings", "proceedings-series", "journal", "journal-volume", "journal-issue",
+                              "book-series", "book-set", "edited-book", "paratext", "volume", "report-series"})
+_CONTAINER_TITLE = re.compile(r"^(?:proceedings\b|proc\.\s|advances in neural information processing systems\b|"
+                              r"findings of the association\b)|\bproceedings of the\b|\bworkshop proceedings\b", re.I)
+_PAPER_KINDS = frozenset({"inproceedings", "conference", "article", "incollection", "inbook"})
+_CONTAINER_KINDS = frozenset({"proceedings", "book", "mvbook", "collection", "mvcollection", "periodical"})
 
 
 def _norm(text: str | None) -> str:
@@ -830,22 +1037,73 @@ def _norm(text: str | None) -> str:
     return norm_title(text)
 
 
+def title_similarity(a: str | None, b: str | None) -> float:
+    """0 to 100: rapidfuzz's token-set ratio on the normalised titles, or the plain ratio when higher
+    (a word the PDF glued together at a line break: "pointergenerator").
+
+    When one title's words are a strict part of the other's ("Attention is all you need" and the same
+    words "in speech separation"), the token-sort ratio stands in for the token-set ratio, which would
+    call them identical.
+    """
+    from rapidfuzz import fuzz
+    na, nb = _norm(a), _norm(b)
+    if not na or not nb:
+        return 0.0
+    tokens_a, tokens_b = set(na.split()), set(nb.split())
+    by_set = float(fuzz.token_set_ratio(na, nb))
+    if tokens_a < tokens_b or tokens_b < tokens_a:
+        by_set = min(by_set, float(fuzz.token_sort_ratio(na, nb)))
+    return max(by_set, float(fuzz.ratio(na, nb)))
+
+
+def first_author_match(cited: str | None, record: str | None) -> bool | None:
+    """Do the first authors share a family name? None when either is missing.
+
+    The family name of one is looked for among the name parts of the other, so "Vaswani, A.",
+    "Ashish Vaswani", "LeCun Y." and "Yann LeCun" all meet their record.
+    """
+    from .resolve import _name_tokens, family_name
+    if not cited or not record:
+        return None
+    mine, theirs = family_name(cited), family_name(record)
+    if not mine or not theirs:
+        return None
+    return mine in _name_tokens(record) or theirs in _name_tokens(cited)
+
+
+def _container(ref: Ref, work) -> bool:
+    """Is the record a proceedings volume, a journal or an issue (never the paper a reference cites)?"""
+    if (ref.kind or "").lower() in _CONTAINER_KINDS:
+        return False
+    kind = str((getattr(work, "extra", None) or {}).get("type") or "").lower()
+    if kind in _CONTAINER_TYPES:
+        return True
+    if kind == "book" and (ref.kind or "").lower() in _PAPER_KINDS:
+        return True
+    return bool(_CONTAINER_TITLE.search(work.title or ""))
+
+
 def _compare(ref: Ref, work) -> dict:
     """How alike the cited reference and a source record are."""
     from rapidfuzz import fuzz
-    from .resolve import authors_overlap, family_name, title_score
-    score = title_score(ref.title, work.title) if ref.title else 0.0
+    from .resolve import authors_overlap
+    score = title_similarity(ref.title, work.title) if ref.title else 0.0
     wt = _norm(work.title)
-    if ref.parsed.startswith("pdf") and len(wt.split()) >= 3:
-        score = max(score, float(fuzz.partial_ratio(wt, _norm(ref.raw))) if len(wt) <= len(_norm(ref.raw)) else 0.0)
+    raw = _norm(ref.raw)
+    if ref.parsed.startswith("pdf") and len(wt.split()) >= 4 and len(wt) <= len(raw):
+        partial = float(fuzz.partial_ratio(wt, raw))       # the record's title inside the reference's text
+        if partial >= 95:
+            score = max(score, partial)
     if ref.title and ":" in ref.title + work.title:
         a, b = _norm(ref.title.split(":")[0]), _norm(work.title.split(":")[0])
         if len(a.split()) >= 4 and len(b.split()) >= 4:
             score = max(score, float(fuzz.ratio(a, b)) - 3.0)
+    first = first_author_match(ref.authors[0] if ref.authors else None,
+                               work.authors[0].name if work.authors else None)
     if ref.parsed.startswith("pdf"):
-        words = set(_norm(ref.raw).split())
-        fams = [family_name(a.name) for a in work.authors[:3]]
-        fams = [f for f in fams if len(f) > 1]
+        words = set(raw.split())
+        from .resolve import family_name
+        fams = [f for f in (family_name(a.name) for a in work.authors[:3]) if len(f) > 1]
         authors = (any(f in words for f in fams)) if fams else None
     else:
         authors = authors_overlap([Author(name=a) for a in ref.authors], work.authors)
@@ -853,31 +1111,45 @@ def _compare(ref: Ref, work) -> dict:
     venue = None
     if ref.venue and work.venue:
         venue = float(fuzz.token_set_ratio(_norm(ref.venue), _norm(work.venue)))
-    return {"title": round(score, 1), "authors": authors, "year_gap": year, "venue": venue}
+    return {"title": round(score, 1), "first_author": first, "authors": authors, "year_gap": year, "venue": venue}
 
 
 def _record(work, source: str | None = None) -> dict:
-    return {"title": clean(work.title, 300), "authors": [clean(a.name, 120) for a in work.authors[:3]],
-            "year": work.year, "venue": clean(work.venue, 200) or None, "doi": work.ids.doi,
-            "arxiv": work.ids.arxiv, "source": source or work.source}
+    out = {"title": clean(work.title, 300), "authors": [clean(a.name, 120) for a in work.authors[:3]],
+           "year": work.year, "venue": clean(work.venue, 200) or None, "doi": work.ids.doi,
+           "arxiv": work.ids.arxiv, "source": source or work.source}
+    kind = (getattr(work, "extra", None) or {}).get("type")
+    if kind:
+        out["type"] = clean(str(kind), 40)
+    return out
 
 
 def _judge(ref: Ref, work, by_id: bool = False) -> dict | None:
-    """verified / mismatch for one record, or None when it is not this reference."""
-    from .resolve import TITLE_MATCH_MIN
+    """verified / mismatch for one record, or None when it is not this reference.
+
+    Verified needs both: titles at least TITLE_VERIFY_MIN alike (token-set ratio, normalised) and the
+    same first author's family name. A proceedings volume, journal or issue never verifies a paper.
+    """
     cmp = _compare(ref, work)
+    container = _container(ref, work)
     differs, notes = [], []
-    if cmp["title"] >= TITLE_MATCH_MIN:
-        if cmp["authors"] is False:
+    if cmp["title"] >= TITLE_VERIFY_MIN and not container:
+        if cmp["first_author"] is not True:
             differs.append("authors")
+            if cmp["first_author"] is None:
+                notes.append("the first author could not be compared: the reference or the record names none")
+            else:
+                notes.append(f"the first author differs (cited \u201c{clean(ref.authors[0], 80)}\u201d, "
+                             f"record \u201c{clean(work.authors[0].name, 80)}\u201d)")
         if cmp["year_gap"] is not None and cmp["year_gap"] > 1:
             differs.append("year")
     elif by_id:
         differs.append("title")
-        if cmp["authors"] is False:
+        if cmp["first_author"] is False:
             differs.append("authors")
-        notes.append(f"the cited identifier belongs to a different work: \u201c{clean(work.title, 200)}\u201d")
-    elif cmp["title"] >= 80 and cmp["authors"] is True:
+        what = "a proceedings volume or journal, not a paper" if container else "a different work"
+        notes.append(f"the cited identifier belongs to {what}: \u201c{clean(work.title, 200)}\u201d")
+    elif not container and cmp["title"] >= 80 and cmp["first_author"] is True:
         differs.append("title")
         notes.append(f"the closest record's title is only {cmp['title']:.0f}% alike")
     else:
@@ -899,6 +1171,26 @@ def _better(a: dict | None, b: dict | None) -> dict | None:
     return b if kb > ka else a
 
 
+def _verified(v: dict | None) -> bool:
+    return bool(v) and v["status"] == "verified"
+
+
+def _same_work(v: dict | None) -> bool:
+    """A verdict on the right work that differs only in its year (an arXiv version and its publication)."""
+    return bool(v) and v["status"] == "mismatch" and set(v["differs"]) == {"year"}
+
+
+def ref_ids(ref: Ref) -> tuple[str | None, str | None]:
+    """(arXiv ID, DOI) of a reference; an arXiv DOI (10.48550/arXiv.<id>) counts as its arXiv ID."""
+    arxiv = ref.arxiv
+    doi = ref.doi
+    m = _ARXIV_DOI.match(doi or "")
+    if m:
+        arxiv = arxiv or m.group(1)
+        doi = None
+    return (re.sub(r"v\d+$", "", arxiv) if arxiv else None), doi
+
+
 class _Checker:
     def __init__(self, sources, library, *, budget: int, embargo: bool, offline: bool):
         self.sources = sources
@@ -912,8 +1204,9 @@ class _Checker:
         if self.library is None:
             return None
         index, store = self.library
+        arxiv, doi = ref_ids(ref)
         try:
-            match = index.find(Ids(doi=ref.doi, arxiv=ref.arxiv), title=ref.title or None,
+            match = index.find(Ids(doi=doi, arxiv=arxiv), title=ref.title or None,
                                first_author=ref.authors[0] if ref.authors else None)
             if match is None:
                 return None
@@ -933,14 +1226,15 @@ class _Checker:
     def check(self, ref: Ref) -> dict:
         out = {"n": ref.n, "key": ref.key or None, "parsed": ref.parsed, "cited": ref.cited(), "status": "not-found",
                "differs": [], "notes": [], "record": None, "checked": []}
-        if not (ref.doi or ref.arxiv):
+        arxiv, doi = ref_ids(ref)
+        if not (doi or arxiv):
             web_kind = ref.kind in ("misc", "online", "software", "manual", "electronic", "www", "dataset")
             url_venue = bool(re.search(r"https?://|\burl\b", ref.venue or ""))
             if (web_kind and (not ref.venue.strip() or url_venue)) or _WEBBY.search(f"{ref.raw} {ref.venue}"):
                 out.update(status="not-checked",
                            notes=["a web page, software or data set: paper sources do not list it"])
                 return out
-        if not (ref.title or ref.doi or ref.arxiv or len(ref.raw) >= 30):
+        if not (ref.title or doi or arxiv or len(ref.raw) >= 30):
             out.update(status="not-checked", notes=["nothing to look up (no title or identifier)"])
             return out
         best = self._from_library(ref)
@@ -961,8 +1255,8 @@ class _Checker:
             return out
         self.looked_up += 1
         deferred: list[str] = []
-        id_verdict = None
-        id_missing = False
+        id_verdict = None               # what the cited identifier names, when a source has it
+        missing: list[str] = []         # identifiers no source has
 
         def note(lookup):
             out["checked"].append({"source": lookup.source, "status": lookup.status,
@@ -970,23 +1264,40 @@ class _Checker:
             if lookup.status == "deferred":
                 deferred.append(f"{lookup.source}: {lookup.reason}")
 
-        # 1. the identifier the reference cites
-        if ref.doi or ref.arxiv:
-            if ref.doi and not ref.doi.startswith("10.48550/"):
-                lk = self.sources.crossref.by_doi(ref.doi)
-                if lk.status == "not_found":
-                    note(lk)
-                    lk = self.sources.openalex.by_doi(ref.doi)
-            else:
-                lk = self.sources.openalex.by_doi(ref.doi or f"10.48550/arxiv.{ref.arxiv}")
-            note(lk)
-            if lk.ok:
-                id_verdict = _judge(ref, lk.work, by_id=True)
-            elif lk.status == "not_found":
-                id_missing = True
-            if id_verdict and id_verdict["status"] == "verified":
-                return self._finish(out, id_verdict)
-        # 2. a bibliographic query, then a title search
+        def by_identifier(lookup) -> dict | None:
+            """The verdict on what an identifier names; finishes the check when it verifies."""
+            nonlocal id_verdict
+            note(lookup)
+            if not lookup.ok:
+                return None
+            v = _judge(ref, lookup.work, by_id=True)
+            if _verified(v) and id_verdict and not _verified(id_verdict) and not _same_work(id_verdict):
+                return dict(v, status="mismatch", differs=["identifier"], notes=v["notes"] + id_verdict["notes"])
+            if _verified(v):
+                return v
+            id_verdict = id_verdict if (id_verdict and not _same_work(v)) else v
+            return None
+
+        # 1. the arXiv ID, at arXiv (no OpenAlex budget)
+        arxiv_unanswered = False
+        if arxiv:
+            lk = self.sources.arxiv.by_id(arxiv)
+            done = by_identifier(lk)
+            if done:
+                return self._finish(out, done)
+            if lk.status == "not_found":
+                missing.append(f"the cited arXiv ID {clean(arxiv, 40)} is not on arXiv")
+            elif lk.status in ("deferred", "error"):
+                arxiv_unanswered = lk.status == "deferred"
+        # 2. the DOI, at Crossref
+        doi_at_openalex = False
+        if doi:
+            lk = self.sources.crossref.by_doi(doi)
+            done = by_identifier(lk)
+            if done:
+                return self._finish(out, done)
+            doi_at_openalex = lk.status in ("not_found", "deferred")
+        # 3. a Crossref bibliographic query
         found = None
         query = self._query(ref)
         if query:
@@ -994,26 +1305,36 @@ class _Checker:
             note(lk)
             for w in lk.works if lk.status == "ok" else []:
                 found = _better(found, _judge(ref, w))
-        if not (found and found["status"] == "verified") and (ref.title or query):
+        # 4. OpenAlex, last: the identifier Crossref or arXiv could not answer (free), then a title search
+        if doi_at_openalex or (arxiv_unanswered and not _verified(found)):
+            lk = self.sources.openalex.by_doi(doi if doi_at_openalex else f"10.48550/arxiv.{arxiv}")
+            done = by_identifier(lk)
+            if done:
+                return self._finish(out, done)
+            if lk.status == "not_found" and doi_at_openalex:
+                missing.append("the cited DOI is not registered at Crossref or OpenAlex")
+        if not _verified(found) and (ref.title or query):
             lk = self.sources.openalex.search(ref.title or query[:200])
             note(lk)
             for w in lk.works if lk.status == "ok" else []:
                 found = _better(found, _judge(ref, w))
         found = _better(best, found)
-        if id_verdict and id_verdict["status"] != "verified":
-            if found and found["status"] == "verified":
+        if id_verdict and _same_work(id_verdict) and _verified(found):
+            found = dict(found, notes=found["notes"] + [f"the cited identifier's record dates from "
+                                                        f"{id_verdict['record'].get('year')}"])
+        elif id_verdict and not _verified(id_verdict):
+            if _verified(found) and not _same_work(id_verdict):
                 found = dict(found, status="mismatch", differs=["identifier"],
                              notes=found["notes"] + id_verdict["notes"])
-            else:
-                found = id_verdict
-        elif id_missing:
-            msg = "the cited identifier is not registered at Crossref or OpenAlex"
-            if found and found["status"] == "verified":
-                found = dict(found, status="mismatch", differs=["identifier"], notes=found["notes"] + [msg])
+            elif not _verified(found):
+                found = _better(id_verdict, found) if _same_work(id_verdict) else id_verdict
+        if missing:
+            if _verified(found):
+                found = dict(found, status="mismatch", differs=["identifier"], notes=found["notes"] + missing)
             elif found:
-                found = dict(found, notes=found["notes"] + [msg])
+                found = dict(found, notes=found["notes"] + missing)
             else:
-                out["notes"].append(msg)
+                out["notes"] += missing
         if found:
             return self._finish(out, found)
         if deferred:
@@ -1025,7 +1346,11 @@ class _Checker:
         from .resolve import family_name
         if ref.parsed.startswith("pdf"):
             raw = re.sub(r"^\s*(?:\[\d+\]|\d+\.)\s*", "", ref.raw)
-            return clean(raw, 300)
+            if len(raw) <= 300 or not ref.title:
+                return clean(raw, 300)
+            # A long author list would fill the query before the title: send the title, the first author, the year.
+            return clean(" ".join(str(x) for x in (ref.title, ref.authors[0] if ref.authors else "", ref.year or "")
+                                  if x), 300)
         if not ref.title:
             return ""
         fam = family_name(ref.authors[0]) if ref.authors else ""
@@ -1039,18 +1364,43 @@ class _Checker:
         return out
 
 
+def _openalex_units(url: str, response) -> float:
+    """The units of the OpenAlex daily budget one answer used (one title search is one unit), as http.py counts."""
+    import urllib.parse
+    from .http import OPENALEX_FILTER_USD, OPENALEX_HOST, OPENALEX_SEARCH_USD, host_of
+    if host_of(url) != OPENALEX_HOST or getattr(response, "from_cache", False):
+        return 0.0
+    cost = None
+    header = getattr(response, "header", None)
+    if callable(header):
+        try:
+            cost = float(header("X-RateLimit-Cost-USD"))
+        except (TypeError, ValueError):
+            cost = None
+    if cost is None:
+        if getattr(response, "status", 0) != 200:
+            return 0.0
+        names = {k for k, _ in urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query)}
+        cost = OPENALEX_SEARCH_USD if "search" in names else OPENALEX_FILTER_USD if "filter" in names else 0.0
+    return cost / OPENALEX_SEARCH_USD
+
+
 class _LoggedTransport:
-    """Passes requests on and writes each to the review's outbound log (reference metadata only)."""
+    """Passes requests on and writes each to the review's outbound log (reference metadata only).
+
+    It also counts the OpenAlex budget units the scan spends."""
 
     def __init__(self, inner, log: Path):
         self.inner = inner
         self.log = log
         self.sent = 0
+        self.openalex_units = 0.0
 
     def get(self, url: str, *, accept: str = "application/json", purpose: str = ""):
         response = self.inner.get(url, accept=accept, purpose=purpose)
         cached = bool(getattr(response, "from_cache", False))
         self.sent += 0 if cached else 1
+        self.openalex_units += _openalex_units(url, response)
         append_jsonl(self.log, {"at": now_iso(), "url": url, "purpose": purpose,
                                 "status": getattr(response, "status", 0), "from_cache": cached})
         return response
@@ -1062,6 +1412,17 @@ class _LoggedTransport:
     def cooloff(self, host: str):
         fn = getattr(self.inner, "cooloff", None)
         return fn(host) if callable(fn) else (0.0, "")
+
+
+def _searches_left(transport) -> int | None:
+    """OpenAlex title searches left today, or None when the transport keeps no budget."""
+    from .http import OPENALEX_HOST, UNLIMITED
+    fn = getattr(transport, "budget_left", None)
+    try:
+        left = fn(OPENALEX_HOST) if callable(fn) else None
+    except Exception:
+        return None
+    return int(left) if isinstance(left, (int, float)) and left < UNLIMITED else None
 
 
 def _library(paths):
@@ -1215,6 +1576,7 @@ def scan(paths, rdir: Path, *, config, transport=None, max_refs: int = 150, prog
 
     lookups_sent = 0
     checked: list[dict] = []
+    openalex = {"units_spent": 0.0, "searches_left_before": None, "searches_left_after": None}
     if refs:
         sources = None
         logged = None
@@ -1224,16 +1586,30 @@ def scan(paths, rdir: Path, *, config, transport=None, max_refs: int = 150, prog
             logged = _LoggedTransport(transport if transport is not None else HttpTransport(paths, config=config),
                                       rdir / OUTBOUND)
             sources = Sources(logged)
+            left = _searches_left(logged)
+            openalex["searches_left_before"] = left
+            if left is not None and left < min(OPENALEX_LOW, len(refs)):
+                note(f"OpenAlex allows only {left} more title search(es) today (see `brutal-scholar sources budget`). "
+                     "arXiv and Crossref are asked first; a reference that still needs OpenAlex after the budget is "
+                     "spent is marked deferred, so run the scan again tomorrow or check those references by hand.")
         checker = _Checker(sources, _library(paths), budget=max_refs if sources else 0, embargo=embargo,
                            offline=bool(config.offline))
         if sources is None and not embargo and not config.offline:
             checker.budget = 0
         progress(f"Checking {len(refs)} references" + (" against the library only (embargo) ..." if embargo else " ..."))
+        if sources is not None:
+            # The arXiv IDs go to arXiv in batches of 20 (one request each), so each check after finds its answer.
+            batch = [a for a in (ref_ids(r)[0] for r in refs[:max_refs]) if a]
+            if len(set(batch)) > 1:
+                sources.arxiv.by_ids(batch)
         for i, ref in enumerate(refs, 1):
             checked.append(checker.check(ref))
             if i % 10 == 0:
                 progress(f"  {i} of {len(refs)} references checked")
         lookups_sent = logged.sent if logged else 0
+        if logged:
+            openalex["units_spent"] = round(logged.openalex_units, 4)
+            openalex["searches_left_after"] = _searches_left(logged)
 
     counts = {s: sum(1 for r in checked if r["status"] == s)
               for s in ("verified", "mismatch", "not-found", "deferred", "not-checked")}
@@ -1254,7 +1630,10 @@ def scan(paths, rdir: Path, *, config, transport=None, max_refs: int = 150, prog
                     "injection_phrases": len(phrases),
                     "high": sum(1 for x in hidden + markup + invisible + phrases + refused
                                 if x.get("severity") == "high"),
-                    "references": {"total": len(checked), **counts}, "requests": lookups_sent},
+                    "references": {"total": len(checked), **counts}, "requests": lookups_sent,
+                    "openalex_units": openalex["units_spent"]},
+        "openalex": {**openalex, "note": "One OpenAlex title search is one unit of the anonymous daily budget; "
+                                         "lookups by DOI are free. arXiv and Crossref were asked first."},
         "alerts": alerts,
         "hidden_text": hidden,
         "hidden_markup": markup,
@@ -1274,7 +1653,8 @@ def scan(paths, rdir: Path, *, config, transport=None, max_refs: int = 150, prog
             "hidden_text": hidden[:20], "hidden_markup": markup[:20], "refused_paths": refused[:20],
             "invisible_chars": invisible[:20],
             "injection_phrases": phrases[:20], "references_flagged": flagged_refs[:40],
-            "outbound_log": shown_path(rdir / OUTBOUND) if lookups_sent else None, "embargo": embargo}
+            "outbound_log": shown_path(rdir / OUTBOUND) if lookups_sent else None, "embargo": embargo,
+            "openalex": openalex}
 
 
 def _alerts(hidden, markup, invisible, phrases, refs, embargo) -> list[str]:

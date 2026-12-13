@@ -63,6 +63,8 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="print one JSON object")
     parser = _Parser(prog="brutal-scholar", parents=[common],
                      description="The library, search and ingest command behind the brutal-scholar plugin.")
+    parser.add_argument("--version", dest="show_version", action="store_true", default=False,
+                        help="print the version (the same as `brutal-scholar version`)")
     sub = parser.add_subparsers(dest="command", parser_class=_Parser)
     for name in COMMANDS:
         importlib.import_module(f"{__name__}.{name}").register(sub, common)
@@ -96,6 +98,8 @@ def main(argv: list[str] | None = None) -> int:
         parser = build_parser()
         args = parser.parse_args(argv)
         command = args.command
+        if not command and getattr(args, "show_version", False):
+            command = args.command = "version"           # `brutal-scholar --version` is `brutal-scholar version`
         if not command:
             raise _Usage("no command given; try `brutal-scholar --help`")
         ctx = Context(args)

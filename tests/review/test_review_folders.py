@@ -226,3 +226,20 @@ def test_a_canonical_key_and_slug_track_are_accepted(cli, drafts):
     code, out = cli("review", "start", "--draft", pdf, "--venue", "nips", "--year", 2026,
                     "--track", "datasets-benchmarks")
     assert code == 0 and out["data"]["venue"] == {"key": "nips", "year": 2026, "track": "datasets-benchmarks"}
+
+
+def test_the_orchestrators_stage_table_names_the_files_review_status_checks():
+    """Each row's done-condition is exactly the stage's artifacts: the audit is done when issues.md exists."""
+    import re
+    from pathlib import Path
+
+    from brutal_scholar.review import STAGES
+    skill = (Path(__file__).resolve().parents[2] / "plugins" / "brutal-scholar" / "skills" / "brutal-paper-review"
+             / "SKILL.md").read_text(encoding="utf-8")
+    rows = {m.group(1): m.group(2) for m in re.finditer(r"^\| `([a-z-]+)` \| [^|]+ \| ([^|]+) \|$", skill, re.M)}
+    for stage in STAGES:
+        if stage.name == "report":
+            continue
+        named = set(re.findall(r"`([^`]+)`", re.sub(r"\([^)]*\)", "", rows[stage.name])))
+        assert named == set(stage.artifacts), stage.name
+    assert "panel-round1.json" in rows["audit"] and "working files" in rows["audit"]

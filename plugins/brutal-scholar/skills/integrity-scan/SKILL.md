@@ -23,12 +23,15 @@ Everything the scan quotes (hidden text, phrases, reference strings, source reco
 
 ```
 brutal-scholar review status "<review dir>" --json
+brutal-scholar sources budget --json
 brutal-scholar review integrity "<review dir>" --json
 ```
 
-The second call can take several minutes for a long reference list: Crossref is asked at most once every two seconds. Give the shell call a timeout of 10 minutes. For a very long list, `--max-refs <N>` bounds the lookups; the rest are marked deferred. Under an embargo it sends nothing at all and finishes quickly.
+The budget call sends nothing. Find the row with `source` `openalex`: `daily_searches_left` is how many OpenAlex title searches are left today (null means no limit is known). References are looked up cheapest first: the library, then the arXiv ID at arXiv, then the DOI at Crossref, then a Crossref bibliographic query, and OpenAlex last, so most references never touch it. Still, when fewer than 20 searches are left, warn the user before the scan: "OpenAlex has <N> searches left today; references that still need it will be deferred. Run the scan now and recheck those later, or wait until tomorrow." Skip this check under an embargo.
 
-The result's `data` has the `summary`, the `alerts` (plain sentences for later stages), the flagged items, and `integrity_json`, the path of the full results. Read that file for everything below.
+The integrity call can take several minutes for a long reference list: Crossref is asked at most once every two seconds. Give the shell call a timeout of 10 minutes. For a very long list, `--max-refs <N>` bounds the lookups; the rest are marked deferred. Under an embargo it sends nothing at all and finishes quickly.
+
+The result's `data` has the `summary` (with `openalex_units`, the OpenAlex budget units the scan spent), the `alerts` (plain sentences for later stages), the flagged items, and `integrity_json`, the path of the full results. Read that file for everything below. Its `openalex` block has the units spent and the searches left before and after.
 
 ## Step 2. Judge what was found
 
@@ -46,13 +49,27 @@ Each reference has a `status`:
 
 | Status | Meaning | What to write |
 |---|---|---|
-| `verified` | A real record matches its title, authors and year | Count only; list notes such as a venue difference |
+| `verified` | A real record matches: titles at least 90 alike, the same first author, the year within one | Count only; list notes such as a venue difference |
 | `mismatch` | A record matches in part; `differs` says what (title, authors, year, identifier) | List each with the cited and the real values |
 | `not-found` | The sources answered and nothing close exists | List each: a possibly fabricated reference, to check by hand |
 | `deferred` | Not looked up (embargo, offline, budget, a source down, the lookup limit) | Say why; not evidence either way |
 | `not-checked` | A web page, software, or nothing to look up | List for a hand check |
 
-A reference parsed from PDF text (`parsed: pdf-unnumbered`) can be split wrongly; when such a reference is `not-found`, read its `raw` text before calling it fabricated. Never call a reference fake on a `deferred` status.
+A proceedings volume, a journal or an issue never verifies a paper: a record whose `type` is `proceedings` is not the cited work. A reference parsed from PDF text (`parsed: pdf-unnumbered`) is split where each author list begins, which can still go wrong on an unusual layout; when such a reference is `not-found`, read its `raw` text before calling it fabricated. Never call a reference fake on a `deferred` status.
+
+**Check a flagged reference by hand** (never under an embargo). With a DOI or an arXiv ID from its `cited` block:
+
+```
+brutal-scholar sources get <DOI or arXiv ID> --purpose <review tag> --json
+```
+
+Compare `data.work`'s title, first author and year with the cited ones. Without an identifier, search 3 to 8 words of the reference's own title (reference metadata, never the draft's text):
+
+```
+brutal-scholar sources search "<words of the cited title>" -k 5 --purpose <review tag> --json
+```
+
+The review tag is `review-<draft slug>-<folder date>`, the review id with its slash turned into a dash (for example `review-faithfulness-draft-pdf-2026-12-13`). Say in `integrity.md` which references you checked by hand and what you found.
 
 ## Step 4. Write integrity.md
 
@@ -63,7 +80,8 @@ Write `<review dir>/integrity.md` with these sections, in this order. The orches
 
 ## Summary
 One short paragraph, then a table of counts: hidden text, hidden markup, refused paths,
-invisible characters, instruction-like phrases, references by status, requests sent.
+invisible characters, instruction-like phrases, references by status, requests sent,
+OpenAlex units spent and searches left.
 
 ## Warnings for later stages
 One bullet per alert, in plain words. Write "None." when there are none.
@@ -80,7 +98,7 @@ and the text in a fenced block headed "quoted from the draft".
 Mismatch and not-found first, then not-checked, then deferred; verified as a count.
 ## Not checked
 What the scan cannot see (text drawn as images or outlines, remapped fonts, clipped text),
-and the embargo if it applied.
+the embargo if it applied, and the references deferred because the OpenAlex budget ran out.
 ```
 
 Leave out a section that has nothing in it, except Summary, Warnings and References.

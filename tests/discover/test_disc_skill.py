@@ -61,3 +61,51 @@ def test_queries_are_short_keywords_never_the_text_itself():
     body = _body()
     assert "3 to 8 words" in body and "300 characters" in body
     assert "Never paste a sentence from the draft" in body
+
+
+SKILLS = SKILL.parents[1]
+
+
+def _skill(name: str) -> str:
+    return (SKILLS / name / "SKILL.md").read_text(encoding="utf-8").split("\n---\n", 1)[1]
+
+
+def test_the_drafts_own_versions_are_set_aside_and_never_prior_work():
+    body = _body()
+    assert "brutal-scholar entry list --kind draft --json" in body
+    assert body.index("Step 1b. Pin down the draft itself") < body.index('brutal-scholar search "<phrasing>"')
+    assert "at least 90% alike" in body and "shares at least one name" in body
+    assert "Drop the draft's own library entry" in body and "never as a candidate" in body
+    assert "**by different authors**" in body and "never an overlap" in body
+    template = _template(body)
+    assert "## Versions of this draft found online" in template and "Note for venue-check" in template
+    assert template.index("## Dangerous overlaps") < template.index("## Versions of this draft found online") \
+        < template.index("## Closest work by part")
+    for name in ("technical-audit", "rubric-build", "score-and-verdict"):
+        other = _skill(name)
+        assert "different authors" in other and "Versions of this draft found online" in other, name
+        assert re.search(r"identical(-| )prior(-| )result", other), name
+
+
+def test_the_purpose_tag_is_the_review_folder_name_with_its_date():
+    from brutal_scholar.review import draft_slug
+    body = _body()
+    assert "`review-<draft-slug>-<folder date>`" in body
+    example = f"review-{draft_slug(Path('faithfulness-draft.pdf'))}-2026-12-13"
+    assert example == "review-faithfulness-draft-pdf-2026-12-13" and example in body
+    assert "`review-2026-12-13`" not in body
+
+
+def test_k_is_per_source_and_the_searches_have_a_fixed_allowance_checked_against_the_budget():
+    body = _body()
+    assert "`-k` is **per source**" in body and "3 to 4 times `k`" in body
+    assert "Quick mode runs at most **6** `sources search` calls" in body and "full mode at most **20**" in body
+    step4 = body[body.index("## Step 4."):body.index("## Step 5.")]
+    assert step4.index("brutal-scholar sources budget --json") < step4.index('brutal-scholar sources search "<phrasing>"')
+    assert "scale the allowance down" in step4 and "--source arxiv --source crossref --source core" in step4
+    assert "The search allowance, the OpenAlex searches left" in _template(body)
+
+
+def test_a_paper_without_a_pdf_link_is_read_from_its_abstract():
+    body = _body()
+    assert "`NO_PDF_LINK`" in body and "landing page" in body

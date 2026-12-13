@@ -89,18 +89,28 @@ Rules for the web:
 
 ## Step 4. Recent accepted papers
 
-Add the venue's recent accepted papers to the library as leads. They are its sample, and `brutal-scholar:venue-finder` reuses them:
+Add the venue's recent accepted papers to the library as leads. They are its sample, and `brutal-scholar:venue-finder` reuses them. First a plain spread for the representative sample:
 
 ```
 brutal-scholar venue accepted <key> --year <year - 1> -k 30 --as-leads --json
 ```
 
-- If `papers` is empty and `note` says dblp has not indexed that year yet, run it again for the year before.
+- dblp is asked for up to 200 of the edition's records; only the **main-conference** volume is kept (Findings, workshop, demo, industry and student papers are dropped and counted in `other_tracks_dropped`), and the papers come back as a stable spread, not dblp's alphabetical first ones. Add `--all-tracks` only when the user targets Findings or a side track.
+- If `papers` is empty and `note` says dblp has not indexed that year yet, run it again for the year before. If `note` says every record was from a side track, say so and run with `--all-tracks`.
 - Also run the edition two years back, so the sample spans the past two or three editions.
 - `data.leads.search_venue` is the venue name the leads carry. Use it below.
+- `fetch_note`, when present, says the spread was drawn from dblp's first 200 records: mention it in the brief's gaps.
 - This sends only the venue's key and year to dblp. Papers already in the library are skipped, and none is ever filed as the researcher's own paper.
 
-Pick at least **5** representative papers, and among them **2 to 3 on the draft's topic**. Find the on-topic ones in the library; this search runs on the user's machine and sends nothing:
+Then the papers nearest the draft's topic. Take 3 to 8 key terms from the draft (its problem and method in standard field words, never a sentence from it):
+
+```
+brutal-scholar venue accepted <key> --year <year - 1> -k 3 --topic "<the draft's key terms>" --as-leads --json
+```
+
+The topic is used on this machine only, to rank the titles: dblp still gets just the key and the year. Each paper has `topic_overlap`, how many of the terms its title shares; `on_topic` counts those with at least one. A paper with `topic_overlap` 0 is not on topic: do not count it as one.
+
+Pick at least **5** representative papers from the spread, and **2 to 3 on the draft's topic** from the topic run. When the topic run finds fewer than two, look in the library too; this search runs on the user's machine and sends nothing:
 
 ```
 brutal-scholar search "<the draft's topic in one sentence>" --venue "<search_venue>" --kind lead -k 8 --json
@@ -115,7 +125,7 @@ brutal-scholar sources get <DOI or arXiv ID> --purpose venue-intel --json
 brutal-scholar sources fetch <DOI or arXiv ID> --purpose venue-intel --json
 ```
 
-`fetch` refuses a paper that is not open access; then work from the abstract and say so. For each paper, note:
+`fetch` refuses a paper that is not open access (`NOT_OPEN_ACCESS`), and one no source links a PDF for (`NO_PDF_LINK`, whose `error.fix` names the landing page); then work from the abstract and say so. For each paper, note:
 
 - the contribution type (theory, method, empirical study, system, dataset, position);
 - how deep the theory goes;

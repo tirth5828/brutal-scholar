@@ -43,6 +43,8 @@ Each score is out of 10, to one decimal at most, marked provisional, and anchore
    ```
 
    Then apply the rubric's gates: each triggered gate caps the score. Final venue-calibrated score = the lower of the sum and the tightest cap, with the gate named. Explain any risk that a gate would be overridden.
+
+   The identical-prior-result gate applies only to a paper by different authors in `novelty.md`'s "Dangerous overlaps". A version of this draft (listed in `novelty.md` under "Versions of this draft found online": same title, shared authors) is the draft itself: it never triggers that gate and never lowers a score as prior work. At most it is a preprint or anonymity question, scored only through a `venue-check.md` failure.
 2. **Scientific merit**, independent of the venue: state the criteria you used (for example correctness, depth, strength of evidence, significance) and why the number follows. It must not be a copy of the venue score.
 3. **Venue fit**, independent of merit: scope, contribution type and audience against the venue's accepted papers.
 4. **Submission readiness**: the fixable problems (language, missing sections, failed rules, presentation) and how far the draft is from a submittable version.
