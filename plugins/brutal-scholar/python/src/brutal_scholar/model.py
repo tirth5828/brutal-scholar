@@ -111,7 +111,8 @@ class Entry:
     kind_confirmed: bool = False      # False while a name-only author match awaits the researcher
     ids: Ids = field(default_factory=Ids)
     title: str = ""
-    title_source: str = ""            # "pdf-largest-font" | "pdf-metadata" | "local-bib" | a source name
+    title_source: str = ""            # "pdf-largest-font" | "pdf-small-caps" | "pdf-metadata" | "local-bib" |
+                                      # a source name
     authors: list[Author] = field(default_factory=list)
     venue: str | None = None
     year: int | None = None

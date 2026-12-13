@@ -4,6 +4,7 @@ Local signals only: nothing here touches the network.
 
     iter_candidates(roots, rules)   walk folders; names and stat only; opens nothing
     probe_pdf(path, candidate)      THE ONLY place in the package that opens a PDF; one open per file
+    small_caps_title(...)           the whole title of a page that sets it in small capitals
     effective_verdict(probe, rules) the probe's verdict after the researcher's rules
     in_latex_project(pdf_path)      is the PDF in a folder with .tex and .bib files? (names only)
     census(roots, rules)            names, counts and paths for the setup skill; opens nothing
@@ -20,6 +21,11 @@ retrieval numbers the product promises were measured on the corpus this rule
 selected, so the rule is not to be "improved". tests/scan/test_bakeoff_golden.py
 compares it with a copy of the bake-off's code. Rules, flags and reasons live
 around the rule and never change `Probe.verdict`.
+
+One repair sits on top of the bake-off's title and never touches the verdict: a
+title set in small capitals (ICLR style), of which the largest-font rule keeps only
+the full-size capitals, is read whole (`small_caps_title`, title_source
+"pdf-small-caps"). A page without small capitals gets the bake-off's title as before.
 
 THE RULES FILE (`<data>/state/rules.json`, `DataPaths.rules`). A JSON object;
 every key is optional; unknown keys are kept by whoever writes the file and
@@ -650,6 +656,99 @@ def title_from_page(page) -> str:
     return _title_from_segments(segs, ok, _page_height(page))
 
 
+# ---------------------------------------------------------------------------
+# A title set in small capitals (not part of the bake-off; the verdict never depends on it)
+# ---------------------------------------------------------------------------
+_FULL_SIZE = 0.93            # the bake-off's own cut: text within 7% of the largest size is the title's
+SMALL_CAPS_MIN = 0.6         # small capitals are set at about 0.7 to 0.85 of the capitals' size
+_SAME_LINE_PT = 1.0          # pieces whose heights differ by less than this sit on one line
+_LONE_CAPITAL = re.compile(r"(?:^|[^\w])[A-Z]$")
+
+
+def small_caps_title(segs, ok: bool, height: float, text1: str) -> str:
+    """The whole title, in the case of its source, when page 1 sets it in small capitals; else "".
+
+    ICLR-style titles are set in small capitals: each capital letter at full size,
+    every other letter as a smaller capital. The bake-off's title keeps only the
+    full-size pieces of two characters or more, so "Self-RAG: Learning to Retrieve,
+    Generate, ..." came out as ": L , G -R". Small capitals are known by smaller
+    pieces, all in capitals, on the title's own lines. The title is then every piece
+    on those lines: a full-size letter stays a capital, a small capital becomes
+    lower case. The spaces are taken from the page text, where pypdf places the
+    pieces by their positions; when the page text does not hold exactly those pieces,
+    they are joined by rule (`_joined_by_rule`).
+    """
+    pieces, full = _title_line_pieces(segs, ok, height)
+    small = [t for size, _y, t in pieces if size < full * _FULL_SIZE]
+    letters = [ch for t in small for ch in t if ch.isalpha()]
+    if len(letters) < 3 or not all(ch.isupper() for ch in letters):
+        return ""
+    cased = [(t if size >= full * _FULL_SIZE else t.lower(), size >= full * _FULL_SIZE, y) for size, y, t in pieces]
+    title = _spaced_as_on_page(cased, text1) or _joined_by_rule(cased)
+    return re.sub(r"\s+", " ", title).strip()[:300]
+
+
+def _title_line_pieces(segs, ok: bool, height: float) -> tuple[list[tuple[float, float, str]], float]:
+    """(every piece of text on the lines of the largest-font title, in page order; that font size)."""
+    if not ok:
+        return [], 0.0
+    top = [(round(size, 1), y, t) for size, y, t, rotated in segs
+           if not rotated and y > height * 0.45 and not ARXIV_STAMP.search(t)]
+    sized = [s for s in top if len(s[2]) > 1]
+    if not sized:
+        return [], 0.0
+    full = max(s[0] for s in sized)
+    lines = [y for size, y, _t in top if size >= full * _FULL_SIZE]
+    return [s for s in top if s[0] >= full * SMALL_CAPS_MIN
+            and any(abs(s[1] - y) < _SAME_LINE_PT for y in lines)], full
+
+
+def _spaced_as_on_page(cased: list[tuple[str, bool, float]], text1: str) -> str:
+    """The pieces' letters, with the spaces and punctuation of the page-text lines that hold exactly them."""
+    chars = [ch for t, _full, _y in cased for ch in t if ch.isalnum()]
+    key = "".join(chars).casefold()
+    lines = text1.splitlines()[:60]
+    for i in range(len(lines)):
+        seen = ""
+        for j in range(i, len(lines)):
+            seen += "".join(ch for ch in lines[j] if ch.isalnum()).casefold()
+            if seen == key:
+                return _recase(" ".join(lines[i:j + 1]), chars)
+            if not key.startswith(seen):
+                break
+    return ""
+
+
+def _recase(text: str, chars: list[str]) -> str:
+    out, k = [], 0
+    for ch in text:
+        if ch.isalnum():
+            if k >= len(chars) or chars[k].casefold() != ch.casefold():
+                return ""
+            ch, k = chars[k], k + 1
+        out.append(ch)
+    return "".join(out) if k == len(chars) else ""
+
+
+def _joined_by_rule(cased: list[tuple[str, bool, float]]) -> str:
+    """The pieces joined without the page text: a lone capital joins the small capitals after it
+    ("S" + "elf"), as does an acronym's plural ("LM" + "s"); no space goes before punctuation, after
+    an opening bracket or around a hyphen; anything else is a word boundary."""
+    out = ""
+    prev: tuple[str, bool, float] | None = None
+    for t, full, y in cased:
+        if prev is not None:
+            pt, pfull, py = prev
+            same_line = abs(py - y) < _SAME_LINE_PT
+            one_word = same_line and pfull and not full and t[:1].isalpha() and \
+                (_LONE_CAPITAL.search(pt) is not None or (t == "s" and pt[-1:].isupper()))
+            tight = same_line and (t[:1] in ",.;:!?)]-" or pt[-1:] in "([-")
+            out += "" if one_word or tight else " "
+        out += t
+        prev = (t, full, y)
+    return out
+
+
 def _has_tiny_text(segs) -> bool:
     letters = sum(sum(ch.isalpha() for ch in t) for size, _y, t, _rot in segs if abs(size) < TINY_PT)
     return letters >= TINY_MIN_LETTERS
@@ -861,14 +960,18 @@ def _probe(path: Path | str, candidate: Candidate | None) -> Probe:
     doi = DOI.search(t1)
     page1 = reader.pages[0] if n > 0 else None
     segs1, ok1 = _segments(page1) if page1 is not None else ([], False)
-    title = _title_from_segments(segs1, ok1, _page_height(page1)) if page1 is not None else ""
+    height1 = _page_height(page1) if page1 is not None else 0.0
+    title = _title_from_segments(segs1, ok1, height1) if page1 is not None else ""
+    source = "pdf-largest-font"
+    whole = small_caps_title(segs1, ok1, height1, t1) if page1 is not None else ""
+    if whole:
+        title, source = whole, "pdf-small-caps"
     font_title = title
     meta_title = ""
     try:
         meta_title = ((reader.metadata.title or "") if reader.metadata else "").strip()[:300]
     except Exception:
         pass
-    source = "pdf-largest-font"
     if len(title) < 15 and len(meta_title) >= 15:
         title, source = meta_title, "pdf-metadata"
     arxiv_id = arx or (stamp.group(1) if stamp else None)
