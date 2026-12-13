@@ -1,6 +1,6 @@
 ---
 name: idea-brief
-description: The last stage of the brutal-scholar idea pipeline. Writes an idea's brief.md - what the researcher reads when they sit down - opening with the research question (or the best candidate so far), then the closest work with quoted passages and the difference, the 2 to 3 papers to read first and which sections, the ranked candidates, the risks, the minimal experiment, collisions with old ideas, and links to the literature review and BibTeX. Works from whatever stage files exist, so it serves quick mode too. Use when the idea pipeline reaches the brief stage, or the user asks for the brief on an idea.
+description: The last stage of the brutal-scholar idea pipeline. Writes an idea's brief.md - what the researcher reads when they sit down - opening with the research question (or the best candidate so far), then the closest work with quoted passages and the difference, the 2 to 3 papers to read first and which sections, the ranked candidates, the risks, the minimal experiment, collisions with old ideas, the likely projects, and links to the literature review and BibTeX. Works from whatever stage files exist, so it serves quick mode too. Use when the idea pipeline reaches the brief stage, or the user asks for the brief on an idea.
 ---
 
 # Idea brief
@@ -51,10 +51,14 @@ Write `brief.md` in the idea's folder, in this order:
 <from forge.md; in quick mode, a first suggestion marked "not checked by the panel">
 
 ## Old ideas this touches
-<collisions from intake.md, dropped ones with their reason; or "None.">
+<collisions from intake.md, dropped ones with their reason and seeds still waiting in the inbox; or "None.">
+
+## Likely projects
+- <slug>: <reason> (linked | listed, not linked)
+(from intake.md's "Likely projects", as written there; or "None found.")
 
 ## What was searched
-<how many searches, which sources, what was deferred; "no close match found in this search" when that is what the search showed>
+<how many searches, which sources, what was deferred, and the source-search allowance when prior-work.md says it was scaled down; "no close match found in this search" when that is what the search showed>
 
 ## Files
 - [Intake](intake.md) - [Prior work](prior-work.md) - [Tournament](tournament.md) - [Forge](forge.md) - [Literature review](lit-review.md) - [BibTeX](refs.bib)
