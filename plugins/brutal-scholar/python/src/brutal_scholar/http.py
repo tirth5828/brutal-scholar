@@ -730,6 +730,74 @@ class HttpTransport:
             pass
 
 
+# --------------------------------------------------------------------------- Zotero's local API
+# The one allowance for this machine. Zotero 7 answers read-only requests at 127.0.0.1:23119 once the
+# researcher ticks "Allow other applications on this computer to communicate with Zotero". Nothing
+# else changes: `check_public_url` keeps refusing loopback for every other transport, and the only way
+# to reach Zotero is `ZoteroLocalTransport`, which zotero.py alone builds. Its guard lets through
+# exactly these two host:port pairs, on plain http, under /api/, with no login; it refuses every other
+# URL (the public web included) and every redirect that leads anywhere else.
+ZOTERO_LOCAL = frozenset({"127.0.0.1:23119", "localhost:23119"})
+_ZOTERO_PATH = re.compile(r"/api/[A-Za-z0-9_/-]*")     # no dot segment, no escape: nothing outside /api/
+ZOTERO_TIMEOUT = 15.0
+_ZOTERO_FIX = ("The Zotero connection only reads Zotero's own local API on this computer "
+               "(http://127.0.0.1:23119/api/). Nothing else is fetched through it.")
+
+
+def check_zotero_url(url: str, *, resolve: bool = True) -> None:
+    """Raise UnsafeUrl unless `url` is Zotero's local read API: http://127.0.0.1:23119/api/... or the same
+    on localhost:23119. Nothing is looked up (`resolve` is accepted for the guard's signature only)."""
+    def no(why: str) -> UnsafeUrl:
+        return UnsafeUrl(f"Refused to send a request: {why}.", _ZOTERO_FIX)
+    try:
+        parts = urllib.parse.urlsplit(str(url))
+        parts.port
+    except ValueError:
+        raise no("it is not a well-formed URL") from None
+    if parts.scheme.lower() != "http":
+        raise no("Zotero's local API is plain http on this computer")
+    if parts.netloc.lower() not in ZOTERO_LOCAL:      # a login, another host or another port: all refused
+        raise no(f"{parts.netloc or 'an empty host'} is not Zotero's local API")
+    if not _ZOTERO_PATH.fullmatch(parts.path):
+        raise no("only Zotero's read API (/api/) is asked")
+
+
+class ZoteroLocalTransport(HttpTransport):
+    """The transport for Zotero's local API, and for nothing else. Used only by zotero.py.
+
+    Every request still goes through HttpTransport (anonymous headers, the refusal of keys and
+    logins, one outbound-log line each), with these differences: every URL meets
+    `check_zotero_url`, the fixed source hosts included; nothing is cached (the library is read
+    fresh); there is no pace, retry or cooling-off (Zotero is on this machine, and one that is not
+    running must not hold the next try back); the offline switch does not apply (it turns off the
+    sources on the web, and nothing here leaves the machine).
+    """
+
+    def __init__(self, paths: DataPaths, *, opener=None, timeout: float = ZOTERO_TIMEOUT,
+                 clock=time.time, sleep=time.sleep):
+        super().__init__(paths, config=Config(), timeout=timeout, cache_ttl=0, max_attempts=1, clock=clock,
+                         sleep=sleep, opener=opener, url_guard=check_zotero_url)
+
+    def get(self, url: str, *, accept: str = "application/json", purpose: str = "zotero: local API",
+            max_age: float | None = None) -> HttpResponse:
+        unsafe = self._check_public(url, accept, purpose)
+        if unsafe is not None:
+            return unsafe
+        return super().get(url, accept=accept, purpose=purpose, max_age=0)
+
+    def _reserve(self, host: str) -> float | None:
+        return 0.0
+
+    def _after(self, host: str, url: str, response: HttpResponse, attempt: int, last: bool) -> bool:
+        return False
+
+    def _cache_get(self, url: str, accept: str, ttl: float) -> HttpResponse | None:
+        return None
+
+    def _cache_put(self, url: str, response: HttpResponse) -> None:
+        return None
+
+
 # --------------------------------------------------------------------------- replay and recording
 
 
