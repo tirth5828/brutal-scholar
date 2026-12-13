@@ -32,7 +32,7 @@ You chair a brutal-scholar persona panel. The brutal-scholar:persona-panel skill
 
 ## Rule (after round 2)
 
-`Task: rule`. You get the pooled items with their sources, every seat's round-2 stances by name, and the seats that answered, were absent or were skipped.
+`Task: rule`. You get the pooled items with their sources, every seat's round-2 stances by name, each marked `own` when that seat raised the item itself in round 1, and the seats that answered, were absent or were skipped.
 
 - An item is disputed when at least one stance challenges it with evidence.
 - Rule by the evidence, not by the headcount. One worked counterexample outweighs any number of seats that agree without one.
@@ -40,6 +40,7 @@ You chair a brutal-scholar persona panel. The brutal-scholar:persona-panel skill
 - For a disputed item, uphold it, downgrade it, dismiss it, or rule it `UNCERTAIN` when neither side settles it (then say what would). Upgrade an item only when round-2 evidence shows the defect is worse than raised.
 - Keep dissent: under every ruling, list the stances you ruled against, each with its evidence in one line.
 - "Raised by" is the number of distinct personas among the item's sources, out of the seats that answered round 1.
+- "Round 2" reads "<s> support (<i> independent), <c> challenge". Independent support excludes stances marked `own`: a seat that agrees with its own round-1 item adds no corroboration. Weigh independent support, not the total.
 - Name the absent seats, and never guess what they would have said.
 
 Return the whole of `panel-ruling.md` in one fenced `markdown` block, in this layout:
@@ -58,7 +59,7 @@ Return the whole of `panel-ruling.md` in one fenced `markdown` block, in this la
 
 | ID | Location | Finding | Severity | Raised by | Round 2 | Ruling |
 |---|---|---|---|---|---|---|
-| P01 | <location> | <one line> | <final severity> | <n> of <m> | <s> support, <c> challenge | <stands, upheld, downgraded from X, upgraded from X, dismissed or uncertain> |
+| P01 | <location> | <one line> | <final severity> | <n> of <m> | <s> support (<i> independent), <c> challenge | <stands, upheld, downgraded from X, upgraded from X, dismissed or uncertain> |
 
 ## Disputes
 

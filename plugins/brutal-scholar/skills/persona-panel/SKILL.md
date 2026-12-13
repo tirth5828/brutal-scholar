@@ -118,7 +118,7 @@ Write `panel-round1.json` in the folder:
 {
   "panel": "review", "mode": "audit", "embargo": false,
   "artifacts": ["<full path>"],
-  "seats": ["<names that answered>"],
+  "seats": [{"name": "<name>", "model": "<the model it ran on>"}],
   "absent": [{"name": "<name>", "reason": "<why>"}],
   "skipped": [{"name": "<name>", "reason": "<why>"}],
   "dropped": [{"name": "<name>", "reason": "<why>"}],
@@ -130,16 +130,20 @@ Write `panel-round1.json` in the folder:
 }
 ```
 
+`seats` holds every seat that answered round 1, each with the model it actually ran on: the `model` you passed when you dispatched it, or its `agent_model` when you passed none. For a seat whose model is `inherit`, write the model of the session that dispatched it, or `inherit` when you cannot tell. Readers take each seat's model from here.
+
 ### Round 2, cross-examination
 
 Give every voting seat that answered round 1 the pooled list with only `id`, `location`, `claim`, `finding`, `severity`, `evidence` and `fix`: no names, no sources, no counts. The task is `review round 2`, in critique mode too. Dispatch them in parallel and check the answers. Drop a stance whose `item` is not a pooled ID, and record it under `rejected`.
+
+Then mark each kept stance: `"own": true` when the seat itself raised that item in round 1 (its name is among the item's `sources` in `panel-round1.json`), otherwise `"own": false`. You add the mark; the seat never sees the sources. A seat supporting its own item is not independent support.
 
 Write `panel-round2.json`:
 
 ```json
 {
   "pooled": ["<the unnamed list, exactly as sent>"],
-  "stances": {"<name>": [{"item": "P03", "stance": "challenge", "evidence": ""}]},
+  "stances": {"<name>": [{"item": "P03", "stance": "challenge", "evidence": "", "own": false}]},
   "absent": [{"name": "<name>", "reason": "<why>"}],
   "rejected": [{"name": "<name>", "index": 0, "reason": "<why>"}]
 }
@@ -147,9 +151,9 @@ Write `panel-round2.json`:
 
 ### Ruling
 
-Dispatch the area chair with the task `rule`: the pooled list with `sources` and `raised_by`, the round-2 stances by name, and the seats that answered, were absent or were skipped. Its answer is the whole of `panel-ruling.md` in a fenced `markdown` block. Check that the Items table has one row for every pooled ID, then write the file into the folder.
+Dispatch the area chair with the task `rule`: the pooled list with `sources` and `raised_by`, the round-2 stances by name with their `own` marks, and the seats that answered, were absent or were skipped. Its answer is the whole of `panel-ruling.md` in a fenced `markdown` block. Check that the Items table has one row for every pooled ID and that its Round 2 column reads "<s> support (<i> independent), <c> challenge", where independent support excludes the stances marked `"own": true`; then write the file into the folder.
 
-If the chair fails twice, write `panel-ruling.md` with the facts only: a first line "No ruling: the area chair did not answer.", then one table row per pooled item with its ID, location, finding, pooled severity, `raised_by`, and the number of support and challenge stances. No ruling and no summary of your own.
+If the chair fails twice, write `panel-ruling.md` with the facts only: a first line "No ruling: the area chair did not answer.", then one table row per pooled item with its ID, location, finding, pooled severity, `raised_by`, and its round-2 stances as "<s> support (<i> independent), <c> challenge". No ruling and no summary of your own.
 
 ## Mode propose
 
