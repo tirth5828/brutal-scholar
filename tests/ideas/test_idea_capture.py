@@ -240,3 +240,16 @@ def test_intake_takes_a_full_path_inside_the_inbox(cli, paths):
     full = _inbox_files(paths)[0]
     code, out = cli("idea", "intake", str(full))
     assert code == 0, out
+
+
+def test_intake_takes_an_inbox_path_relative_to_the_data_folder(tmp_path, monkeypatch):
+    """Integration (lead): `demo install` prints seeds as `inbox/<file>`; intake accepts that from any cwd."""
+    import json
+    from brutal_scholar.cli import main
+    data = tmp_path / "data"
+    assert main(["config", "init", "--data-dir", str(data), "--json"]) == 0
+    assert main(["idea", "capture", "a seed about retrieval", "--data-dir", str(data), "--json"]) == 0
+    name = next((data / "inbox").glob("*.md")).name
+    monkeypatch.chdir(tmp_path)
+    assert main(["idea", "intake", f"inbox/{name}", "--data-dir", str(data), "--json"]) == 0
+    assert main(["idea", "intake", "inbox/../../escape.md", "--data-dir", str(data), "--json"]) == 2

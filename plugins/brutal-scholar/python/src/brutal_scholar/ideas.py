@@ -574,10 +574,14 @@ def _inbox_ref(paths: DataPaths, cfg, ref: str) -> tuple[str, Path | None]:
         if want.name in (".", ".."):
             raise outside
         return want.name, None
-    full = (want if want.is_absolute() else Path.cwd() / want).resolve()
     drop = drop_folder(paths, cfg)
     homes = [paths.inbox.resolve()] + ([drop.resolve()] if drop is not None and not _NETWORK.match(str(drop))
                                        else [])
+    if want.is_absolute():
+        full = want.resolve()
+    else:   # `inbox/<file>` as demo install and other commands print it: relative to the data folder first
+        rooted = (paths.root / want).resolve()
+        full = rooted if any(_same(rooted.parent, home) for home in homes) else (Path.cwd() / want).resolve()
     if not any(_same(full.parent, home) for home in homes):
         raise outside
     return full.name, full
