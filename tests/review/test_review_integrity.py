@@ -32,7 +32,7 @@ def _scan(paths, rdir, transport=None, **kw):
 
 
 def _fixture_body(name):
-    from conftest import SOURCE_FIXTURES
+    from rvkit import SOURCE_FIXTURES
     return json.loads((SOURCE_FIXTURES / name).read_text(encoding="utf-8"))["body"]
 
 

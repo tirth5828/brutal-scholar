@@ -1,9 +1,7 @@
 """Shared fixtures for the reviewer tests. Nothing here touches the network."""
-from pathlib import Path
-
 import pytest
 
-SOURCE_FIXTURES = Path(__file__).resolve().parents[1] / "sources" / "fixtures"
+from rvkit import SOURCE_FIXTURES
 
 
 @pytest.fixture

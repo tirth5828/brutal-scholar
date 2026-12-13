@@ -7,6 +7,8 @@ from pathlib import Path
 from fpdf import FPDF
 from fpdf.enums import TextMode
 
+SOURCE_FIXTURES = Path(__file__).resolve().parents[1] / "sources" / "fixtures"
+
 BODY = ("We study a method for sparse attention and evaluate it on three benchmarks. The results show a modest "
         "gain over the strongest baseline, with a careful ablation of each component. ")
 
