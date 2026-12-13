@@ -1140,4 +1140,4 @@ def morning(paths: DataPaths, cfg, day: date, now: datetime, warn: Warn = _quiet
             "last_brief": shown(last) if last else None,
             "brief_path": shown(paths.briefs / f"morning-{day.isoformat()}.md"),
             "finished": finished, "deadlines": _deadlines(paths, day, warn), "parked_due": parked_due,
-            "new_leads": leads, "seeds_waiting": seeds_waiting, "notify": "morning brief ready"}
+            "new_leads": leads, "seeds_waiting": seeds_waiting, "notify": f"morning brief ready: {day.isoformat()}"}

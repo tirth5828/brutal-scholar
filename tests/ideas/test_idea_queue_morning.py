@@ -115,7 +115,7 @@ def test_morning_gathers_the_night_from_files_only(paths, new_idea, artifact, en
     assert [(p["id"], p["days_overdue"]) for p in m["parked_due"]] == [(due, 4)]
     assert [lead["title"] for lead in m["new_leads"]] == ["Lead found overnight"]
     assert m["brief_path"].endswith("briefs/morning-2026-12-14.md")
-    assert m["notify"] == "morning brief ready" and m["seeds_waiting"] == 1     # `earlier` has stages left
+    assert m["notify"] == "morning brief ready: 2026-12-14" and m["seeds_waiting"] == 1     # `earlier` has stages left
 
 
 def test_morning_without_an_earlier_brief_looks_back_one_day(paths, new_idea, artifact):
