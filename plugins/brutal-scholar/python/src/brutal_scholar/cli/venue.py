@@ -20,7 +20,11 @@ def register(sub, common):
     ac = s.add_parser("accepted", parents=[common], help="accepted papers of one edition, from dblp")
     ac.add_argument("key")
     ac.add_argument("--year", type=int, required=True)
-    ac.add_argument("-k", type=int, default=30)
+    ac.add_argument("-k", type=int, default=30, help="how many papers to return (a spread of the main track)")
+    ac.add_argument("--all-tracks", action="store_true",
+                    help="keep Findings, workshop, demo, industry and student papers too")
+    ac.add_argument("--topic", default="", help="a few key words: papers whose titles share most of them come "
+                                                "first (ranked on this machine; never sent)")
     ac.add_argument("--as-leads", action="store_true", help="add them to the library as venue-tagged leads")
     ac.add_argument("--no-index", action="store_true", help="with --as-leads: skip the index sync")
     b = s.add_parser("brief", parents=[common], help="where the venue brief lives, and whether it is stale")
@@ -135,7 +139,8 @@ def run(args, ctx):
             raise UsageError(f"ccfddl has no dblp key for {key}, so its accepted papers cannot be listed.",
                              "Find the venue's proceedings on its own site instead.")
         client = venues.dblp_client(transport())
-        out, works, warnings = venues.accepted(key, year, args.k, client, stream=stream)
+        out, works, warnings = venues.accepted(key, year, args.k, client, stream=stream,
+                                               all_tracks=args.all_tracks, topic=(args.topic or "")[:300])
         for warning in warnings:
             ctx.warn(warning)
         if args.as_leads and works:

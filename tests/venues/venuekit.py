@@ -2,7 +2,9 @@
 
 Nothing here opens a socket. fixtures/ holds ccfddl's two files recorded once on
 2026-12-13 and trimmed to 12 series (record_fixtures.py), and dblp-iclr-2025.json,
-the synthetic answer of the dblp stand-in (workstream A's client is not merged yet).
+the synthetic answer of the dblp stand-in (workstream A's client is not merged yet), and
+dblp-acl-2024-mixed.json, a synthetic edition whose records come from the main volume and
+from Findings, demo, industry, student and workshop tracks.
 """
 import copy
 import json
@@ -38,6 +40,9 @@ def edited_conf(key: str, year: int, **timeline) -> list:
     return data
 
 
+MIXED_FIXTURE = FIXTURES / "dblp-acl-2024-mixed.json"
+
+
 class FakeDblp:
     """Stands in for workstream A's DblpClient: `by_venue_year(stream_key, year, limit) -> list[Work]`."""
 
@@ -54,7 +59,8 @@ class FakeDblp:
         if self.error:
             raise self.error
         return [Work(source="dblp", title=p["title"], authors=[Author(name=a) for a in p["authors"]],
-                     year=p["year"], venue=p["venue"], ids=Ids(**p["ids"]))
+                     year=p["year"], venue=p["venue"], ids=Ids(**p["ids"]),
+                     extra={"url": p["url"]} if p.get("url") else {})
                 for p in self.papers[:limit]]
 
 

@@ -1,0 +1,16 @@
+[
+  {"title": "Synthetic Main One: Faithfulness Metrics for Retrieval-Augmented Generation", "authors": ["Ada Example"], "year": 2024, "venue": "ACL (1)", "ids": {"dblp": "conf/acl/ExampleA24"}, "url": "https://aclanthology.org/2024.acl-long.1"},
+  {"title": "Synthetic Main Two: Calibrated Abstention in Open-Domain Question Answering", "authors": ["Ben Sample"], "year": 2024, "venue": "ACL (1)", "ids": {"dblp": "conf/acl/SampleB24"}, "url": "https://aclanthology.org/2024.acl-long.2"},
+  {"title": "Synthetic Main Three: Morphological Inflection with Tiny Data", "authors": ["Cleo Placeholder"], "year": 2024, "venue": "ACL (1)", "ids": {"dblp": "conf/acl/PlaceholderC24"}, "url": "https://aclanthology.org/2024.acl-long.3"},
+  {"title": "Synthetic Main Four: Detecting Hallucinated Citations in Generated Answers", "authors": ["Dev Mock"], "year": 2024, "venue": "ACL (1)", "ids": {"dblp": "conf/acl/MockD24"}, "url": "https://aclanthology.org/2024.acl-long.4"},
+  {"title": "Synthetic Main Five: Speech Translation for Low-Resource Languages", "authors": ["Eli Stub"], "year": 2024, "venue": "ACL (1)", "ids": {"dblp": "conf/acl/StubE24"}, "url": "https://aclanthology.org/2024.acl-long.5"},
+  {"title": "Synthetic Main Six: Retrieval Granularity and Answer Faithfulness", "authors": ["Fay Dummy"], "year": 2024, "venue": "ACL (2)", "ids": {"dblp": "conf/acl/DummyF24"}, "url": "https://aclanthology.org/2024.acl-short.6"},
+  {"title": "Synthetic Main Seven: Parsing Code-Switched Social Media Text", "authors": ["Gus Fake"], "year": 2024, "venue": "ACL (2)", "ids": {"dblp": "conf/acl/FakeG24"}, "url": "https://aclanthology.org/2024.acl-short.7"},
+  {"title": "Synthetic Main Eight: Discourse Structure in Long Documents", "authors": ["Hal Invented"], "year": 2024, "venue": "ACL (1)", "ids": {"dblp": "conf/acl/InventedH24"}, "url": "https://aclanthology.org/2024.acl-long.8"},
+  {"title": "A Synthetic Findings Paper: Faithfulness of Retrieval-Augmented Generation Again", "authors": ["Ivy Madeup"], "year": 2024, "venue": "ACL (Findings)", "ids": {"dblp": "conf/acl/MadeupI24"}, "url": "https://aclanthology.org/2024.findings-acl.1"},
+  {"title": "A Synthetic Paper Filed as Findings Only by Its Link", "authors": ["Jo Testcase"], "year": 2024, "venue": "ACL", "ids": {"dblp": "conf/acl/TestcaseJ24"}, "url": "https://aclanthology.org/2024.findings-acl.2"},
+  {"title": "A Synthetic Demo: A Toolkit for Retrieval-Augmented Generation", "authors": ["Kim Fixture"], "year": 2024, "venue": "ACL (Demos)", "ids": {"dblp": "conf/acl/FixtureK24"}, "url": "https://aclanthology.org/2024.acl-demos.1"},
+  {"title": "A Synthetic Industry Paper: Serving Retrieval at Scale", "authors": ["Lee Sham"], "year": 2024, "venue": "ACL (Industry Track)", "ids": {"dblp": "conf/acl/ShamL24"}, "url": "https://aclanthology.org/2024.acl-industry.1"},
+  {"title": "A Synthetic Student Paper: Faithfulness Probes", "authors": ["Max Dummy"], "year": 2024, "venue": "ACL (Student Research Workshop)", "ids": {"dblp": "conf/acl/DummyM24"}, "url": "https://aclanthology.org/2024.acl-srw.1"},
+  {"title": "A Synthetic Workshop Paper on Retrieval", "authors": ["Ned Proxy"], "year": 2024, "venue": "ACL (Workshop)", "ids": {"dblp": "conf/acl/ProxyN24"}, "url": "https://aclanthology.org/2024.wsx-1.1"}
+]

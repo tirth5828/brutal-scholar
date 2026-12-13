@@ -982,6 +982,14 @@ def dblp_client(transport):
     return DblpClient(transport)
 
 
+ACCEPTED_FETCH = 200             # records asked of dblp per edition (its most), before the track filter
+# A record whose venue or link names one of these is not in the main-conference volume.
+_SIDE_TRACK = re.compile(r"(?<![a-z])(?:findings|workshops?|demos?|demonstrations?|industry|student|srw|tutorials?)"
+                         r"(?![a-z])", re.I)
+_TOPIC_STOP = frozenset("a an and are as at be by for from in into is it its of on or the to via with we our this "
+                        "that using based towards toward new".split())
+
+
 def _paper(work) -> dict:
     from dataclasses import asdict
     ids = {k: clean(v, 200) for k, v in asdict(work.ids).items() if v and isinstance(v, str)}
@@ -989,15 +997,57 @@ def _paper(work) -> dict:
             "year": work.year, "venue": clean(work.venue, NAME_MAX) or None, "ids": ids}
 
 
-def accepted(key: str, year: int, k: int, client, *, stream: str | None = None) -> tuple[dict, list, list]:
+def side_track(work) -> str | None:
+    """The side track a dblp record belongs to (findings, workshop, demo, industry, student, SRW), or None
+    for the main conference. Read from its venue ("ACL (Findings)") and its links (".../2024.findings-acl.1")."""
+    extra = getattr(work, "extra", None) or {}
+    text = " ".join(str(x) for x in (getattr(work, "venue", None), extra.get("url")) if x)
+    m = _SIDE_TRACK.search(text)
+    return m.group(0).lower() if m else None
+
+
+def _spread_key(work) -> str:
+    """A stable order that is not alphabetical: the SHA-1 of the normalised title."""
+    import hashlib
+    from .resolve import norm_title
+    return hashlib.sha1(norm_title(getattr(work, "title", "")).encode("utf-8")).hexdigest()
+
+
+def _topic_words(text: str | None) -> list[str]:
+    from .sources import query_words
+    out: list[str] = []
+    for w in query_words(text or "").lower().split():
+        if len(w) > 1 and w not in _TOPIC_STOP and w not in out:
+            out.append(w)
+    return out
+
+
+def topic_overlap(words: list[str], title: str | None) -> int:
+    """How many of the topic's words the title has (a word also meets its longer form: "faithful",
+    "faithfulness"; the shorter must have at least 5 letters)."""
+    have = _topic_words(title)
+    n = 0
+    for w in words:
+        if any(w == t or (min(len(w), len(t)) >= 5 and (t.startswith(w) or w.startswith(t))) for t in have):
+            n += 1
+    return n
+
+
+def accepted(key: str, year: int, k: int, client, *, stream: str | None = None, all_tracks: bool = False,
+             topic: str | None = None) -> tuple[dict, list, list]:
     """(the listing, the Work records, warnings) of one edition's accepted papers from dblp.
 
-    `client` is anything with `by_venue_year(stream_key, year, limit) -> list[Work]`.
+    `client` is anything with `by_venue_year(stream_key, year, limit) -> list[Work]`. dblp is asked for
+    ACCEPTED_FETCH records (it sends only the stream and the year). Unless `all_tracks`, records from
+    Findings, workshops, demos, industry and student tracks are dropped, keeping the main conference.
+    The k returned are a deterministic spread (ordered by a hash of the title, not alphabetically), or,
+    with `topic`, the papers whose titles share the most of its words first; the topic is used here only
+    and never sent.
     """
     stream = stream or f"conf/{key}"
     warnings = []
     try:
-        result = client.by_venue_year(stream, int(year), int(k))
+        result = client.by_venue_year(stream, int(year), ACCEPTED_FETCH)
     except BSError:
         raise
     except Exception as exc:
@@ -1007,12 +1057,46 @@ def accepted(key: str, year: int, k: int, client, *, stream: str | None = None) 
     status = getattr(result, "status", "ok")
     if status == "deferred":
         warnings.append(f"dblp did not answer ({getattr(result, 'reason', '') or 'deferred'}); try again later.")
-    works = [w for w in (works or []) if getattr(w, "title", "")][: int(k)]
-    out = {"key": key, "year": int(year), "stream": stream, "count": len(works), "papers": [_paper(w) for w in works],
+    works = [w for w in (works or []) if getattr(w, "title", "")]
+    fetched = len(works)
+    dropped: dict[str, int] = {}
+    if not all_tracks:
+        kept = []
+        for w in works:
+            track = side_track(w)
+            if track:
+                dropped[track] = dropped.get(track, 0) + 1
+            else:
+                kept.append(w)
+        works = kept
+    words = _topic_words(topic)
+    if words:
+        works = sorted(works, key=lambda w: (-topic_overlap(words, w.title), _spread_key(w)))
+    else:
+        works = sorted(works, key=_spread_key)
+    works = works[: int(k)]
+    papers = [_paper(w) for w in works]
+    if words:
+        for p, w in zip(papers, works):
+            p["topic_overlap"] = topic_overlap(words, w.title)
+    out = {"key": key, "year": int(year), "stream": stream, "count": len(works), "papers": papers,
+           "fetched": fetched, "main_track_only": not all_tracks, "other_tracks_dropped": dropped,
+           "order": ("topic: most of the topic's words in the title first, then a stable spread" if words
+                     else "a stable spread (by a hash of the title), not alphabetical"),
            "source": f"dblp SPARQL, stream {stream} (https://dblp.org/streams/{stream})", "licence": "CC0 (dblp)"}
+    if words:
+        out["topic_words"] = words
+        out["on_topic"] = sum(1 for p in papers if p["topic_overlap"])
+    if fetched >= ACCEPTED_FETCH:
+        out["fetch_note"] = (f"dblp gave its first {ACCEPTED_FETCH} records for this edition (ordered by record "
+                             "key, which follows the first author's name); the papers here are drawn from those.")
     if not works and status != "deferred":
-        out["note"] = (f"dblp lists no {year} papers for {stream} yet. dblp indexes proceedings months after a "
-                       f"conference; try --year {int(year) - 1}.")
+        if fetched and not all_tracks:
+            out["note"] = (f"All {fetched} records dblp gave are from side tracks ({', '.join(sorted(dropped))}); "
+                           "run again with --all-tracks to see them.")
+        else:
+            out["note"] = (f"dblp lists no {year} papers for {stream} yet. dblp indexes proceedings months after a "
+                           f"conference; try --year {int(year) - 1}.")
     return out, works, warnings
 
 
