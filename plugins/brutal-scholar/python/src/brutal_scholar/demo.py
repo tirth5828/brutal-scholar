@@ -11,7 +11,8 @@ from the plugin's `demo/` folder (`source`):
 * the two seeds in `demo/seeds/`, as inbox files captured by the phone shortcut;
 * unless `fetch=False`: each paper in `manifest.json`, fetched from arXiv through the
   transport (HttpTransport keeps arXiv's 3 s pace), ingested offline (the IDs are
-  known), filled in from the manifest, and indexed.
+  known) with the manifest's record filled in before each entry is stored (so the
+  folder is named from arXiv's title, authors and year, not from page 1), and indexed.
 
 It is safe to run again. The install day is kept in `state/demo.json`, nothing that
 exists is overwritten, and a PDF already there is not fetched again. A folder that
@@ -329,10 +330,9 @@ def _entries_by_file(store, folder: Path, manifest: dict) -> dict:
     return found
 
 
-def _fill_in(store, entry, paper: dict) -> bool:
-    """Metadata from the manifest (arXiv's record), and the draft's kind. True when the entry changed."""
+def _manifest_record(entry, paper: dict) -> None:
+    """The manifest's metadata (arXiv's record) on an entry, with its provenance. Nothing is written."""
     from .model import Author, OpenAccess
-    before = entry.to_front_matter()
     entry.title, entry.title_source = paper["title"], "arxiv"
     entry.authors = [Author(name=n) for n in paper["authors"]]
     entry.year = int(paper["year"])
@@ -340,6 +340,26 @@ def _fill_in(store, entry, paper: dict) -> bool:
     entry.oa = OpenAccess(is_oa=True, license=paper["licence"], url=paper["abs"])
     for key in ("title", "authors", "year", "ids.arxiv", "oa"):
         entry.provenance[key] = PROVENANCE
+
+
+def _manifest_prefill(folder: Path, papers: list[dict]) -> Callable:
+    """ingest's `prefill`: a demo paper's new entry gets the manifest's record before it is stored,
+    so its folder is named from arXiv's title, authors and year, not from page 1 (a folder name never
+    changes once made)."""
+    from .journal import abs_path, norm_path
+    by_path = {norm_path(abs_path(folder / p["file"])): p for p in papers}
+
+    def prefill(entry, path: str) -> None:
+        paper = by_path.get(norm_path(path))
+        if paper is not None:
+            _manifest_record(entry, paper)
+    return prefill
+
+
+def _fill_in(store, entry, paper: dict) -> bool:
+    """Metadata from the manifest (arXiv's record), and the draft's kind. True when the entry changed."""
+    before = entry.to_front_matter()
+    _manifest_record(entry, paper)
     if paper["role"] == "draft":
         entry.kind, entry.kind_confirmed = "draft", True
         entry.provenance["kind"] = PROVENANCE
@@ -376,7 +396,9 @@ def _library(paths, config, manifest: dict, folder: Path, *, anything_new: bool,
         out["taken_off_skip_list"] = len(ingest_mod.forget_skipped(paths, skipped, config=config)["forgotten"])
     by_file = _entries_by_file(Store(paths), folder, manifest)
     if anything_new or any(p["file"] not in by_file for p in present):
-        report = ingest_mod.ingest(paths, [folder], offline=True, config=config, progress=say, sync_index=False)
+        prefill = _manifest_prefill(folder, present)
+        report = ingest_mod.ingest(paths, [folder], offline=True, config=config, progress=say, sync_index=False,
+                                   prefill=prefill)
         for note in report.pop("notes", []):
             warn(note)
         out["ingest"] = report
@@ -384,7 +406,7 @@ def _library(paths, config, manifest: dict, folder: Path, *, anything_new: bool,
                  if norm_path(it.get("path", "")) in demo_files]
         if stuck:            # the demo's own papers: the answer is known
             done = ingest_mod.answer_quarantine(paths, stuck, as_kind="paper", remember="file", offline=True,
-                                                config=config, progress=say, sync_index=False)
+                                                config=config, progress=say, sync_index=False, prefill=prefill)
             out["quarantine_answered"] = done.get("answered", 0)
     store = Store(paths)
     by_file = _entries_by_file(store, folder, manifest)

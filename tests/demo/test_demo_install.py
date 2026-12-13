@@ -141,6 +141,73 @@ def test_install_with_fetch_gives_the_library_and_the_draft(install, replay, man
         assert (folder / "papers-demo" / p["file"]).read_bytes()[:5] == b"%PDF-"
 
 
+def _slug_for(paper: dict) -> str:
+    """The folder name the manifest's record (arXiv's) gives."""
+    from brutal_scholar.model import Author, Entry
+    from brutal_scholar.store import slugify
+    return slugify(Entry(title=paper["title"], authors=[Author(name=n) for n in paper["authors"]],
+                         year=paper["year"]))
+
+
+def _folders(folder: Path) -> list[str]:
+    return sorted(p.name for p in (folder / "library").iterdir())
+
+
+def test_each_folder_is_named_from_the_manifest(install, replay, manifest):
+    """A folder is named once, when its entry is made: from arXiv's title, authors and year, not page 1."""
+    from brutal_scholar.paths import DataPaths
+    from brutal_scholar.store import Store
+    code, out, folder = install()
+    assert code == 0, out
+    by_arxiv = {e.ids.arxiv: e for e in Store(DataPaths(folder)).iter_entries()}
+    assert {p["arxiv"]: by_arxiv[p["arxiv"]].slug for p in manifest["papers"]} == \
+        {p["arxiv"]: _slug_for(p) for p in manifest["papers"]}
+    assert _folders(folder) == sorted(_slug_for(p) for p in manifest["papers"])
+    assert by_arxiv["2310.11511"].slug == "2023-asai-self-rag-learning-to-retrieve"
+    assert by_arxiv["2502.00987"].slug == "2025-albert-randlora-full-rank-parameter"
+    assert by_arxiv["2106.11517"].slug == "2021-siriwardhana-fine-tune-the-entire-rag"
+
+
+def test_a_page_one_that_reads_badly_does_not_name_the_folder(install, replay, monkeypatch, manifest):
+    """As page 1 of the real Self-RAG PDF once read: capitals only, and the title lines taken for authors."""
+    from brutal_scholar import scan
+    real = scan.probe_pdf
+    self_rag = next(p for p in manifest["papers"] if p["arxiv"] == "2310.11511")
+
+    def probe_pdf(path, candidate=None):
+        probe = real(path, candidate)
+        if str(path).replace("\\", "/").endswith(self_rag["file"]):
+            probe.title, probe.title_source, probe.meta_title = ": L , G -R", "pdf-largest-font", ""
+            probe.author_lines = ["Preprint.", "SELF-RAG: LEARNING TO RETRIEVE, GENERATE, AND",
+                                  "CRITIQUE THROUGH SELF-REFLECTION", "Akari Asai, Zeqiu Wu"]
+        return probe
+    monkeypatch.setattr(scan, "probe_pdf", probe_pdf)
+    code, out, folder = install()
+    assert code == 0, out
+    assert (folder / "library" / "2023-asai-self-rag-learning-to-retrieve" / "entry.md").is_file()
+    assert _folders(folder) == sorted(_slug_for(p) for p in manifest["papers"])
+
+
+def test_folders_an_older_install_named_keep_their_names(install, tiny_pdfs, monkeypatch, manifest):
+    """No migration: a rerun names only the entries it makes. (An older install named folders from page 1.)"""
+    from brutal_scholar import demo
+    late = manifest["papers"][2]
+    first = replay_for(tiny_pdfs, override={late["pdf"]: (404, "text/html", b"not found")})
+    named_by_manifest = demo._manifest_prefill
+    monkeypatch.setattr(demo, "make_transport", lambda paths, config: first)
+    monkeypatch.setattr(demo, "_manifest_prefill", lambda folder, papers: None)
+    code, out, folder = install()
+    assert code == 0 and out["data"]["library"]["entries"] == 20
+    older = _folders(folder)
+    assert _slug_for(manifest["papers"][0]) not in older                  # page 1 has no year
+
+    monkeypatch.setattr(demo, "make_transport", lambda paths, config: replay_for(tiny_pdfs))
+    monkeypatch.setattr(demo, "_manifest_prefill", named_by_manifest)
+    code, out, _ = install()
+    assert code == 0 and out["data"]["library"]["entries"] == 21
+    assert _folders(folder) == sorted(older + [_slug_for(late)])
+
+
 def test_a_second_install_changes_nothing(install, replay):
     code, first, folder = install()
     assert code == 0
@@ -201,8 +268,23 @@ def test_a_demo_paper_the_scanner_misreads_is_still_ingested(install, replay, mo
     code, out, folder = install()
     assert code == 0
     assert out["data"]["library"]["entries"] == 21
+    assert _folders(folder) == sorted(_slug_for(p) for p in manifest["papers"])
     assert not (folder / "state" / "skip-list.jsonl").exists() or \
         manifest["papers"][0]["file"] not in (folder / "state" / "skip-list.jsonl").read_text(encoding="utf-8")
+
+
+def test_a_demo_paper_answered_from_the_quarantine_is_named_from_the_manifest(install, replay, monkeypatch,
+                                                                              manifest):
+    """Without its treat_as_paper rule, an unsure demo paper waits in the quarantine; the demo answers it."""
+    from brutal_scholar import rules as rules_mod
+    paper = manifest["papers"][0]
+    real_add = rules_mod.add_rule
+    monkeypatch.setattr(rules_mod, "add_rule", lambda rules, key, value: False if key == "treat_as_paper"
+                        and value.replace("\\", "/").endswith(paper["file"]) else real_add(rules, key, value))
+    _misread(monkeypatch, paper["file"], "unsure")
+    code, out, folder = install()
+    assert code == 0 and out["data"]["library"]["quarantine_answered"] == 1
+    assert _folders(folder) == sorted(_slug_for(p) for p in manifest["papers"])
 
 
 def test_a_demo_paper_skipped_by_an_earlier_run_is_looked_at_again(install, replay, monkeypatch, manifest):
