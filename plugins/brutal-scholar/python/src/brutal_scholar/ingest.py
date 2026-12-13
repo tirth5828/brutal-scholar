@@ -3,7 +3,7 @@
     walk (scan.iter_candidates: names only, rules applied) -> skip list -> journal
         -> probe (scan.probe_pdf: the one open) -> verdict (scan.effective_verdict, then ingest's own rules)
         -> identity (hash, path, identifiers, then a careful title match)
-        -> kind (kinds.decide_kind) -> local BibTeX -> online resolver (when allowed)
+        -> [a record the caller knows] -> kind (kinds.decide_kind) -> local BibTeX -> online resolver (when allowed)
         -> entry + pypdf text [+ arXiv HTML text with --deep-text] -> journal -> index sync
 
 Promises that hold whatever happens:
@@ -226,13 +226,14 @@ class _Run:
 
     def __init__(self, paths: DataPaths, config: Config | None, *, offline: bool = True,
                  progress: Callable[[str], None] | None = None, limit: int | None = None,
-                 deep_text: bool = False):
+                 deep_text: bool = False, prefill: Callable[[Entry, str], None] | None = None):
         self.paths = paths
         self.config = config or Config()
         self.offline = bool(offline or self.config.offline)
         self.say = progress or (lambda _msg: None)
         self.limit = limit
         self.deep_text = bool(deep_text)
+        self.prefill = prefill
         self.purged: set[str] = set()         # entries whose rows must leave the index for good
         self.counts = {k: 0 for k in COUNT_KEYS}
         self.notes: list[str] = []
@@ -567,6 +568,10 @@ class _Run:
             if getattr(ids, k):
                 prov[f"ids.{k}"] = id_source.get(k, "pdf-page-1")
         self._carry_flags(entry, probe, replace=True)
+        if self.prefill is not None:
+            # A record the caller already holds (the demo's manifest). It comes before the folder is
+            # made, because the folder is named from the entry at that moment and never renamed.
+            self.prefill(entry, path)
         # The kind is decided from local signals first, so that a draft reaches no resolver at all,
         # not even the offline one. It is decided again whenever a resolver adds to the record
         # (resolved authors, with their IDs, are better evidence than the lines on page 1).
@@ -954,16 +959,21 @@ class _Run:
 # -- the commands ---------------------------------------------------------------------
 def ingest(paths: DataPaths, roots: list[Path], *, offline: bool = True, config: Config | None = None,
            progress: Callable[[str], None] | None = None, sync_index: bool = True,
-           limit: int | None = None, rescan: bool = False, deep_text: bool = False) -> dict:
+           limit: int | None = None, rescan: bool = False, deep_text: bool = False,
+           prefill: Callable[[Entry, str], None] | None = None) -> dict:
     """Scan the roots and bring every paper into the library. Safe to kill and run again.
 
     `limit` bounds how many files are opened (a first run on a big folder); `rescan`
     first revisits every file the library already knows; `deep_text` also stores
     arXiv's HTML text for arXiv papers (one paced request each; never offline).
+    `prefill(entry, path)` is called on each new entry, with its file's path, before
+    the kind decision, the resolvers and the store: a caller that already knows the
+    record (the demo knows its manifest) has the entry's folder named from it.
     """
     t0 = time.time()
     roots = [Path(abs_path(r)) for r in roots]
-    with _Run(paths, config, offline=offline, progress=progress, limit=limit, deep_text=deep_text) as run:
+    with _Run(paths, config, offline=offline, progress=progress, limit=limit, deep_text=deep_text,
+              prefill=prefill) as run:
         resumed = run.journal.begin_run()
         complete, revisited = True, {}
         try:
@@ -1070,8 +1080,9 @@ def _select(items: list[dict], refs: list[str], everything: bool) -> list[dict]:
 def answer_quarantine(paths: DataPaths, refs: list[str], *, as_kind: str, remember: str | None = None,
                       pattern: str | None = None, everything: bool = False, offline: bool = True,
                       config: Config | None = None, progress: Callable[[str], None] | None = None,
-                      sync_index: bool = True) -> dict:
-    """Record the researcher's answer for quarantined files, learn a rule from it, and act on it now."""
+                      sync_index: bool = True, prefill: Callable[[Entry, str], None] | None = None) -> dict:
+    """Record the researcher's answer for quarantined files, learn a rule from it, and act on it now.
+    `prefill` is as for `ingest`."""
     if as_kind not in ANSWERS:
         raise UsageError(f"Unknown answer {as_kind!r}.", "Use --as paper, not-paper or personal.")
     remember = remember or ("pattern" if pattern else "file")
@@ -1079,7 +1090,7 @@ def answer_quarantine(paths: DataPaths, refs: list[str], *, as_kind: str, rememb
         raise UsageError(f"Unknown --remember {remember!r}.", "Use file, folder or pattern.")
     if pattern and remember != "pattern":
         raise UsageError("--pattern only goes with --remember pattern.", "Drop one of the two.")
-    with _Run(paths, config, offline=offline, progress=progress) as run:
+    with _Run(paths, config, offline=offline, progress=progress, prefill=prefill) as run:
         chosen = _select(run.quarantine.values(), refs, everything)
         added = run.learn(chosen, as_kind, remember, pattern)
         if remember != "file":                             # the rule settles its other files in the same breath

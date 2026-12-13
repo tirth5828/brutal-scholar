@@ -71,7 +71,8 @@ TRAIN_SMALL = {
         (9.96, 646.7, "Jun Zhang"), (6.97, 650.3, "1"), (6.97, 650.3, ","), (6.97, 650.3, "3"),
         (6.97, 650.3, "∗"), (9.96, 646.7, ", Jue Wang"), (6.97, 650.3, "1"), (6.97, 650.3, ","),
         (6.97, 650.3, "3"),
-        (6.97, 627.5, "1"), (9.96, 623.9, "The State Key Laboratory of Blockchain and Data Security, Zhejiang University"),
+        (6.97, 627.5, "1"),
+        (9.96, 623.9, "The State Key Laboratory of Blockchain and Data Security, Zhejiang University"),
         (11.96, 515.2, "A"), (9.56, 515.2, "BSTRACT"),
     ],
     "text": "Published as a conference paper at ICLR 2025\n"

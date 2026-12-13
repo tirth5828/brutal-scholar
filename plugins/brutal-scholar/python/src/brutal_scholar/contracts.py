@@ -46,7 +46,7 @@ may add private helpers freely.
                BSError code MODEL_MISSING when the embedding model is not on the machine.
   embed.py     get_embedder(threads=None, configured_threads=None) -> Embedder
                Threads: --threads, else BRUTAL_SCHOLAR_EMBED_THREADS, else Config.embed_threads.
-  ingest.py    ingest(paths, roots, *, offline, config, progress, sync_index, limit, rescan, deep_text) -> dict
+  ingest.py    ingest(paths, roots, *, offline, config, progress, sync_index, limit, rescan, deep_text, prefill) -> dict
                status, list_quarantine, list_skipped, forget_skipped, answer_quarantine
   fsutil.py    read_text, write_text_atomic, read_json, write_json_atomic, append_jsonl, read_jsonl,
                remove(path), remove_tree(path), create_exclusive(path, text) -> bool

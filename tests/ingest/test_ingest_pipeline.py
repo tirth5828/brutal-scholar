@@ -320,6 +320,28 @@ def test_a_template_metadata_title_never_names_an_entry(root, paths, probes, lib
     assert "template" not in entry.slug
 
 
+def test_a_record_the_caller_knows_names_the_folder(root, paths, probes, library, fwd):
+    """`prefill` fills a new entry in before it is stored, so the folder name is made from it."""
+    from brutal_scholar.model import Author
+    make_paper(root / "zebra.pdf", **PAPERS["zebra"])
+    seen = []
+
+    def prefill(entry, path):
+        seen.append((path, entry.title, entry.slug))
+        entry.title, entry.year, entry.authors = "Known Title of the Zebra Paper", 2021, [Author(name="Ada Example")]
+        entry.provenance["title"] = "caller"
+    report = run(paths, root, prefill=prefill)
+    (entry,) = library()
+    assert report["new"] == 1
+    assert entry.slug == "2021-example-known-title-of-the-zebra"
+    assert (entry.title, entry.provenance["title"]) == ("Known Title of the Zebra Paper", "caller")
+    assert seen == [(fwd(root / "zebra.pdf"), PAPERS["zebra"]["title"], "")]     # the page-1 title, no folder yet
+    assert [p.name for p in paths.library.iterdir()] == [entry.slug]
+
+    seen.clear()
+    assert run(paths, root, prefill=prefill)["unchanged"] == 1 and seen == []     # only a new entry is filled in
+
+
 def test_a_pdf_for_a_lead_makes_it_a_reference(cli, root, paths, probes, library):
     code, out = cli("add", "arXiv:2501.01234", "--as", "lead", "--offline", "--no-index")
     assert code == 0 and out["data"]["entry"]["kind"] == "lead"
