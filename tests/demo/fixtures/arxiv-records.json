@@ -1,0 +1,339 @@
+{
+ "note": "Recorded on 2026-12-13 from arXiv: licences from OAI-PMH ListRecords (set cs:cs:CL), versions, titles and authors from one API id_list query. Tests compare the manifest with this record.",
+ "api_request": "https://export.arxiv.org/api/query?id_list=2106.11517,2210.02627,2310.11511,2310.04408,2311.09210,2310.05634,2402.15089,2405.14486,2407.13998,2409.19019,2304.01933,2304.12410,2305.15011,2310.10094,2402.11417,2402.11455,2407.05413,2410.20672,2502.00987,2502.13533,2406.13692&max_results=21",
+ "papers": {
+  "2106.11517": {
+   "licence": "http://creativecommons.org/licenses/by-sa/4.0/",
+   "oai_datestamp": "2024-10-08",
+   "oai_request": "https://oaipmh.arxiv.org/oai?verb=ListRecords&metadataPrefix=arXiv&from=2024-10-15&until=2024-10-28&set=cs:cs:CL",
+   "version": "v1",
+   "title": "Fine-tune the Entire RAG Architecture (including DPR retriever) for Question-Answering",
+   "authors": [
+    "Shamane Siriwardhana",
+    "Rivindu Weerasekera",
+    "Elliott Wen",
+    "Suranga Nanayakkara"
+   ],
+   "published": "2021-06-22"
+  },
+  "2210.02627": {
+   "licence": "http://creativecommons.org/licenses/by/4.0/",
+   "oai_datestamp": "2024-10-08",
+   "oai_request": "https://oaipmh.arxiv.org/oai?verb=ListRecords&metadataPrefix=arXiv&from=2024-10-15&until=2024-10-28&set=cs:cs:CL",
+   "version": "v1",
+   "title": "Improving the Domain Adaptation of Retrieval Augmented Generation (RAG) Models for Open Domain Question Answering",
+   "authors": [
+    "Shamane Siriwardhana",
+    "Rivindu Weerasekera",
+    "Elliott Wen",
+    "Tharindu Kaluarachchi",
+    "Rajib Rana",
+    "Suranga Nanayakkara"
+   ],
+   "published": "2022-10-06"
+  },
+  "2310.11511": {
+   "licence": "http://creativecommons.org/licenses/by/4.0/",
+   "oai_datestamp": "2023-10-19",
+   "oai_request": "https://oaipmh.arxiv.org/oai?verb=ListRecords&metadataPrefix=arXiv&from=2023-10-25&until=2023-11-05&set=cs:cs:CL",
+   "version": "v1",
+   "title": "Self-RAG: Learning to Retrieve, Generate, and Critique through Self-Reflection",
+   "authors": [
+    "Akari Asai",
+    "Zeqiu Wu",
+    "Yizhong Wang",
+    "Avirup Sil",
+    "Hannaneh Hajishirzi"
+   ],
+   "published": "2023-10-17"
+  },
+  "2310.04408": {
+   "licence": "http://creativecommons.org/licenses/by/4.0/",
+   "oai_datestamp": "2023-10-09",
+   "oai_request": "https://oaipmh.arxiv.org/oai?verb=ListRecords&metadataPrefix=arXiv&from=2023-10-25&until=2023-11-05&set=cs:cs:CL",
+   "version": "v1",
+   "title": "RECOMP: Improving Retrieval-Augmented LMs with Compression and Selective Augmentation",
+   "authors": [
+    "Fangyuan Xu",
+    "Weijia Shi",
+    "Eunsol Choi"
+   ],
+   "published": "2023-10-06"
+  },
+  "2311.09210": {
+   "licence": "http://creativecommons.org/licenses/by/4.0/",
+   "oai_datestamp": "2024-10-04",
+   "oai_request": "https://oaipmh.arxiv.org/oai?verb=ListRecords&metadataPrefix=arXiv&from=2024-10-15&until=2024-10-28&set=cs:cs:CL",
+   "version": "v2",
+   "title": "Chain-of-Note: Enhancing Robustness in Retrieval-Augmented Language Models",
+   "authors": [
+    "Wenhao Yu",
+    "Hongming Zhang",
+    "Xiaoman Pan",
+    "Kaixin Ma",
+    "Hongwei Wang",
+    "Dong Yu"
+   ],
+   "published": "2023-11-15"
+  },
+  "2310.05634": {
+   "licence": "http://creativecommons.org/publicdomain/zero/1.0/",
+   "oai_datestamp": "2024-05-24",
+   "oai_request": "https://oaipmh.arxiv.org/oai?verb=ListRecords&metadataPrefix=arXiv&from=2024-05-20&until=2024-05-26&set=cs:cs:CL",
+   "version": "v2",
+   "title": "Towards Verifiable Generation: A Benchmark for Knowledge-aware Language Model Attribution",
+   "authors": [
+    "Xinze Li",
+    "Yixin Cao",
+    "Liangming Pan",
+    "Yubo Ma",
+    "Aixin Sun"
+   ],
+   "published": "2023-10-09"
+  },
+  "2402.15089": {
+   "licence": "http://creativecommons.org/licenses/by/4.0/",
+   "oai_datestamp": "2024-02-26",
+   "oai_request": "https://oaipmh.arxiv.org/oai?verb=ListRecords&metadataPrefix=arXiv&from=2024-02-28&until=2024-02-29&set=cs:cs:CL",
+   "version": "v1",
+   "title": "AttributionBench: How Hard is Automatic Attribution Evaluation?",
+   "authors": [
+    "Yifei Li",
+    "Xiang Yue",
+    "Zeyi Liao",
+    "Huan Sun"
+   ],
+   "published": "2024-02-23"
+  },
+  "2405.14486": {
+   "licence": "http://creativecommons.org/licenses/by/4.0/",
+   "oai_datestamp": "2024-05-24",
+   "oai_request": "https://oaipmh.arxiv.org/oai?verb=ListRecords&metadataPrefix=arXiv&from=2024-05-20&until=2024-05-26&set=cs:cs:CL",
+   "version": "v1",
+   "title": "RefChecker: Reference-based Fine-grained Hallucination Checker and Benchmark for Large Language Models",
+   "authors": [
+    "Xiangkun Hu",
+    "Dongyu Ru",
+    "Lin Qiu",
+    "Qipeng Guo",
+    "Tianhang Zhang",
+    "Yang Xu",
+    "Yun Luo",
+    "Pengfei Liu",
+    "Yue Zhang",
+    "Zheng Zhang"
+   ],
+   "published": "2024-05-23"
+  },
+  "2407.13998": {
+   "licence": "http://creativecommons.org/licenses/by-sa/4.0/",
+   "oai_datestamp": "2024-10-04",
+   "oai_request": "https://oaipmh.arxiv.org/oai?verb=ListRecords&metadataPrefix=arXiv&from=2024-10-15&until=2024-10-28&set=cs:cs:CL",
+   "version": "v2",
+   "title": "RAG-QA Arena: Evaluating Domain Robustness for Long-form Retrieval Augmented Question Answering",
+   "authors": [
+    "Rujun Han",
+    "Yuhao Zhang",
+    "Peng Qi",
+    "Yumo Xu",
+    "Jenyuan Wang",
+    "Lan Liu",
+    "William Yang Wang",
+    "Bonan Min",
+    "Vittorio Castelli"
+   ],
+   "published": "2024-07-19"
+  },
+  "2409.19019": {
+   "licence": "http://creativecommons.org/licenses/by/4.0/",
+   "oai_datestamp": "2024-10-01",
+   "oai_request": "https://oaipmh.arxiv.org/oai?verb=ListRecords&metadataPrefix=arXiv&from=2024-10-15&until=2024-10-28&set=cs:cs:CL",
+   "version": "v1",
+   "title": "RAGProbe: An Automated Approach for Evaluating RAG Applications",
+   "authors": [
+    "Shangeetha Sivasothy",
+    "Scott Barnett",
+    "Stefanus Kurniawan",
+    "Zafaryab Rasool",
+    "Rajesh Vasa"
+   ],
+   "published": "2024-09-24"
+  },
+  "2304.01933": {
+   "licence": "http://creativecommons.org/licenses/by/4.0/",
+   "oai_datestamp": "2023-10-10",
+   "oai_request": "https://oaipmh.arxiv.org/oai?verb=ListRecords&metadataPrefix=arXiv&from=2023-10-25&until=2023-11-05&set=cs:cs:CL",
+   "version": "v3",
+   "title": "LLM-Adapters: An Adapter Family for Parameter-Efficient Fine-Tuning of Large Language Models",
+   "authors": [
+    "Zhiqiang Hu",
+    "Lei Wang",
+    "Yihuai Lan",
+    "Wanyu Xu",
+    "Ee-Peng Lim",
+    "Lidong Bing",
+    "Xing Xu",
+    "Soujanya Poria",
+    "Roy Ka-Wei Lee"
+   ],
+   "published": "2023-04-04"
+  },
+  "2304.12410": {
+   "licence": "http://creativecommons.org/licenses/by/4.0/",
+   "oai_datestamp": "2023-10-20",
+   "oai_request": "https://oaipmh.arxiv.org/oai?verb=ListRecords&metadataPrefix=arXiv&from=2023-10-25&until=2023-11-05&set=cs:cs:CL",
+   "version": "v2",
+   "title": "PEFT-Ref: A Modular Reference Architecture and Typology for Parameter-Efficient Finetuning Techniques",
+   "authors": [
+    "Mohammed Sabry",
+    "Anya Belz"
+   ],
+   "published": "2023-04-24"
+  },
+  "2305.15011": {
+   "licence": "http://creativecommons.org/licenses/by/4.0/",
+   "oai_datestamp": "2023-10-11",
+   "oai_request": "https://oaipmh.arxiv.org/oai?verb=ListRecords&metadataPrefix=arXiv&from=2023-10-25&until=2023-11-05&set=cs:cs:CL",
+   "version": "v2",
+   "title": "Bactrian-X: Multilingual Replicable Instruction-Following Models with Low-Rank Adaptation",
+   "authors": [
+    "Haonan Li",
+    "Fajri Koto",
+    "Minghao Wu",
+    "Alham Fikri Aji",
+    "Timothy Baldwin"
+   ],
+   "published": "2023-05-24"
+  },
+  "2310.10094": {
+   "licence": "http://creativecommons.org/licenses/by-sa/4.0/",
+   "oai_datestamp": "2023-10-17",
+   "oai_request": "https://oaipmh.arxiv.org/oai?verb=ListRecords&metadataPrefix=arXiv&from=2023-10-25&until=2023-11-05&set=cs:cs:CL",
+   "version": "v1",
+   "title": "Decomposed Prompt Tuning via Low-Rank Reparameterization",
+   "authors": [
+    "Yao Xiao",
+    "Lu Xu",
+    "Jiaxi Li",
+    "Wei Lu",
+    "Xiaoli Li"
+   ],
+   "published": "2023-10-16"
+  },
+  "2402.11417": {
+   "licence": "http://creativecommons.org/licenses/by/4.0/",
+   "oai_datestamp": "2024-02-20",
+   "oai_request": "https://oaipmh.arxiv.org/oai?verb=ListRecords&metadataPrefix=arXiv&from=2024-02-28&until=2024-02-29&set=cs:cs:CL",
+   "version": "v1",
+   "title": "LoRETTA: Low-Rank Economic Tensor-Train Adaptation for Ultra-Low-Parameter Fine-Tuning of Large Language Models",
+   "authors": [
+    "Yifan Yang",
+    "Jiajun Zhou",
+    "Ngai Wong",
+    "Zheng Zhang"
+   ],
+   "published": "2024-02-18"
+  },
+  "2402.11455": {
+   "licence": "http://creativecommons.org/licenses/by/4.0/",
+   "oai_datestamp": "2024-02-20",
+   "oai_request": "https://oaipmh.arxiv.org/oai?verb=ListRecords&metadataPrefix=arXiv&from=2024-02-28&until=2024-02-29&set=cs:cs:CL",
+   "version": "v1",
+   "title": "LoRA-Flow: Dynamic LoRA Fusion for Large Language Models in Generative Tasks",
+   "authors": [
+    "Hanqing Wang",
+    "Bowen Ping",
+    "Shuo Wang",
+    "Xu Han",
+    "Yun Chen",
+    "Zhiyuan Liu",
+    "Maosong Sun"
+   ],
+   "published": "2024-02-18"
+  },
+  "2407.05413": {
+   "licence": "http://creativecommons.org/licenses/by/4.0/",
+   "oai_datestamp": "2024-10-10",
+   "oai_request": "https://oaipmh.arxiv.org/oai?verb=ListRecords&metadataPrefix=arXiv&from=2024-10-15&until=2024-10-28&set=cs:cs:CL",
+   "version": "v3",
+   "title": "SBoRA: Low-Rank Adaptation with Regional Weight Updates",
+   "authors": [
+    "Lai-Man Po",
+    "Yuyang Liu",
+    "Haoxuan Wu",
+    "Tianqi Zhang",
+    "Wing-Yin Yu",
+    "Zhuohan Wang",
+    "Zeyu Jiang",
+    "Kun Li"
+   ],
+   "published": "2024-07-07"
+  },
+  "2410.20672": {
+   "licence": "http://creativecommons.org/licenses/by/4.0/",
+   "oai_datestamp": "2025-03-03",
+   "oai_request": "https://oaipmh.arxiv.org/oai?verb=ListRecords&metadataPrefix=arXiv&from=2025-03-21&until=2025-03-28&set=cs:cs:CL",
+   "version": "v3",
+   "title": "Relaxed Recursive Transformers: Effective Parameter Sharing with Layer-wise LoRA",
+   "authors": [
+    "Sangmin Bae",
+    "Adam Fisch",
+    "Hrayr Harutyunyan",
+    "Ziwei Ji",
+    "Seungyeon Kim",
+    "Tal Schuster"
+   ],
+   "published": "2024-10-28"
+  },
+  "2502.00987": {
+   "licence": "http://creativecommons.org/licenses/by/4.0/",
+   "oai_datestamp": "2025-03-13",
+   "oai_request": "https://oaipmh.arxiv.org/oai?verb=ListRecords&metadataPrefix=arXiv&from=2025-03-21&until=2025-03-28&set=cs:cs:CL",
+   "version": "v2",
+   "title": "RandLoRA: Full-rank parameter-efficient fine-tuning of large models",
+   "authors": [
+    "Paul Albert",
+    "Frederic Z. Zhang",
+    "Hemanth Saratchandran",
+    "Cristian Rodriguez-Opazo",
+    "Anton van den Hengel",
+    "Ehsan Abbasnejad"
+   ],
+   "published": "2025-02-03"
+  },
+  "2502.13533": {
+   "licence": "http://creativecommons.org/licenses/by/4.0/",
+   "oai_datestamp": "2025-03-18",
+   "oai_request": "https://oaipmh.arxiv.org/oai?verb=ListRecords&metadataPrefix=arXiv&from=2025-03-21&until=2025-03-28&set=cs:cs:CL",
+   "version": "v2",
+   "title": "Train Small, Infer Large: Memory-Efficient LoRA Training for Large Language Models",
+   "authors": [
+    "Jun Zhang",
+    "Jue Wang",
+    "Huan Li",
+    "Lidan Shou",
+    "Ke Chen",
+    "Yang You",
+    "Guiming Xie",
+    "Xuejian Gong",
+    "Kunlong Zhou"
+   ],
+   "published": "2025-02-19"
+  },
+  "2406.13692": {
+   "licence": "http://creativecommons.org/licenses/by/4.0/",
+   "oai_datestamp": "2024-10-07",
+   "oai_request": "https://oaipmh.arxiv.org/oai?verb=ListRecords&metadataPrefix=arXiv&from=2024-10-15&until=2024-10-28&set=cs:cs:CL",
+   "version": "v2",
+   "title": "Synchronous Faithfulness Monitoring for Trustworthy Retrieval-Augmented Generation",
+   "authors": [
+    "Di Wu",
+    "Jia-Chen Gu",
+    "Fan Yin",
+    "Nanyun Peng",
+    "Kai-Wei Chang"
+   ],
+   "published": "2024-06-19"
+  }
+ }
+}
