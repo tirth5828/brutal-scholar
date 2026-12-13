@@ -738,6 +738,7 @@ class HttpTransport:
 # exactly these two host:port pairs, on plain http, under /api/, with no login; it refuses every other
 # URL (the public web included) and every redirect that leads anywhere else.
 ZOTERO_LOCAL = frozenset({"127.0.0.1:23119", "localhost:23119"})
+_ZOTERO_PATH = re.compile(r"/api/[A-Za-z0-9_/-]*")     # no dot segment, no escape: nothing outside /api/
 ZOTERO_TIMEOUT = 15.0
 _ZOTERO_FIX = ("The Zotero connection only reads Zotero's own local API on this computer "
                "(http://127.0.0.1:23119/api/). Nothing else is fetched through it.")
@@ -757,7 +758,7 @@ def check_zotero_url(url: str, *, resolve: bool = True) -> None:
         raise no("Zotero's local API is plain http on this computer")
     if parts.netloc.lower() not in ZOTERO_LOCAL:      # a login, another host or another port: all refused
         raise no(f"{parts.netloc or 'an empty host'} is not Zotero's local API")
-    if not parts.path.startswith("/api/"):
+    if not _ZOTERO_PATH.fullmatch(parts.path):
         raise no("only Zotero's read API (/api/) is asked")
 
 

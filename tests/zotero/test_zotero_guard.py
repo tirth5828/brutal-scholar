@@ -32,6 +32,8 @@ REFUSED = [
     "http://169.254.169.254:23119/api/", "http://169.254.169.254/latest/meta-data/",
     # Zotero's port, but outside its read API or with a login smuggled in
     "http://127.0.0.1:23119/connector/ping", "http://127.0.0.1:23119/", "http://127.0.0.1:23119",
+    "http://127.0.0.1:23119/api/../connector/ping", "http://127.0.0.1:23119/api/%2e%2e/connector/ping",
+    "http://127.0.0.1:23119/api/users/0/items/./x", "http://127.0.0.1:23119/api\\..\\connector",
     "http://user@127.0.0.1:23119/api/", "http://evil.example@127.0.0.1:23119/api/",
     "http://127.0.0.1:23119@evil.example/api/",
     # the public web: the Zotero transport talks to Zotero only
