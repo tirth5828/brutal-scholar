@@ -1,0 +1,60 @@
+"""Helpers for the discovery tests. Nothing here opens a socket.
+
+fixtures/ holds answers recorded live on 2026-12-13 by record_fixtures.py (anonymous,
+10 requests in all); ../sources/fixtures holds the 2026-12-04 recording the source
+client tests use. `replay()` serves both.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+FIXTURES = HERE / "fixtures"
+FAILURES = FIXTURES / "failures"
+SOURCE_FIXTURES = HERE.parent / "sources" / "fixtures"
+
+TOPIC = "retrieval augmented generation"
+DBLP_TITLE = "graph neural network oversmoothing"
+ATTENTION_W = "W2626778328"
+ATTENTION_PDF = "https://arxiv.org/pdf/1706.03762v7"
+
+
+def replay(budget: int | None = None):
+    """A ReplayTransport over both recordings. `budget` is OpenAlex's searches left (default: plenty)."""
+    from brutal_scholar.http import UNLIMITED, ReplayTransport
+    transport = ReplayTransport(FIXTURES, budget=UNLIMITED if budget is None else budget)
+    for url, rec in ReplayTransport(SOURCE_FIXTURES).responses.items():
+        transport.responses.setdefault(url, rec)
+    return transport
+
+
+def work(source: str, title: str, *, doi=None, arxiv=None, openalex=None, year=None, authors=("Ada Example",),
+         abstract=None, venue=None, oa=None, extra=None):
+    """A Work built by hand."""
+    from brutal_scholar.model import Author, Ids
+    from brutal_scholar.sources import Work
+    return Work(source=source, title=title, authors=[Author(name=a) for a in authors], year=year, venue=venue,
+                abstract=abstract, ids=Ids(doi=doi, arxiv=arxiv, openalex=openalex), oa=oa, extra=dict(extra or {}))
+
+
+def lookup(source: str, *works):
+    from brutal_scholar.sources import Lookup
+    return Lookup("ok" if works else "not_found", list(works), source=source)
+
+
+def make_pdf(path: Path, title: str = "Attention Is All You Need") -> bytes:
+    """A small paper PDF (5 pages) and its bytes."""
+    from helpers.pdfgen import make_paper
+    make_paper(path, title=title, abstract="We propose a new simple network architecture based on attention. " * 3,
+               intro="Recurrent models have long been the standard for sequence transduction. " * 6,
+               arxiv_stamp="1706.03762v7")
+    return path.read_bytes()
+
+
+def add_entry(paths, *, title: str, doi=None, arxiv=None, kind="reference"):
+    """Put one entry in the library, the way `add` does, and return its id."""
+    from brutal_scholar.model import Author, Entry, Ids
+    from brutal_scholar.store import Store
+    entry = Entry(kind=kind, kind_confirmed=True, ids=Ids(doi=doi, arxiv=arxiv), title=title,
+                  authors=[Author(name="Ashish Vaswani")])
+    return Store(paths).create(entry).id

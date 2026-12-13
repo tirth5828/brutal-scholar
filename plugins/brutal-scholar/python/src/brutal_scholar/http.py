@@ -94,7 +94,9 @@ def may_search_title(entry: Entry, config: Config, confirmed_by_id: bool = False
 OPENALEX_HOST = "api.openalex.org"
 # Seconds between request starts, per host. arXiv: documented 1 per 3 s. Crossref: one list
 # query per 2 s answered every time, 1 per second drew a 429 (source-reachability.md, 2026-12-01).
-HOST_INTERVAL = {"export.arxiv.org": 3.1, "arxiv.org": 3.1, "api.crossref.org": 2.0, OPENALEX_HOST: 0.2}
+# dblp SPARQL: its robots.txt asks Crawl-delay: 10. CORE: no refusal at 1 per 3 s (ticket #17).
+HOST_INTERVAL = {"export.arxiv.org": 3.1, "arxiv.org": 3.1, "api.crossref.org": 2.0, OPENALEX_HOST: 0.2,
+                 "sparql.dblp.org": 10.0, "api.core.ac.uk": 3.1}
 DEFAULT_INTERVAL = 1.0
 _BUCKET = {"export.arxiv.org": "arxiv.org"}      # arXiv's API and site share one pace
 

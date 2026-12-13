@@ -1,0 +1,16 @@
+{
+  "url": "https://api.core.ac.uk/v3/search/works?q=retrieval%20augmented%20generation&limit=5",
+  "final_url": "https://api.core.ac.uk/v3/search/works?q=retrieval%20augmented%20generation&limit=5",
+  "accept": "application/json",
+  "purpose": "core: search",
+  "recorded_at": "2026-12-13T17:02:22+00:00",
+  "status": 429,
+  "error": "",
+  "headers": {
+    "Content-Type": "text/html; charset=UTF-8",
+    "x-ratelimit-limit": "10",
+    "x-ratelimit-remaining": "0",
+    "x-ratelimit-retry-after": "2026-12-13T17:12:22+0000"
+  },
+  "body": ""
+}
