@@ -84,7 +84,7 @@ If a mode needs a role that no seat holds (the cap or the recusals left none), t
 
 ## Step 2. Dispatch a seat
 
-Each seat is one call of the Agent tool, and writes its answer to a file you name: `<folder>/answers/<step>/<name>.json` (`<name>.md` for the chair's ruling and explanation), where the step is `round-1`, `pool`, `round-2`, `rule`, `propose`, `judge-<N>`, `split-<N>` or `explain`. Create the folder first.
+Each seat is one call of the Agent tool, and writes its answer to a file you name: `<folder>/answers/<step>/<name>.json` (`<name>.md` for the chair's ruling and explanation), where the step is `round-1`, `pool`, `round-2`, `rule`, `propose`, `judge-<N>`, `split-<N>` or `explain`. A seat with both attack and test writes `<name>-attack.json` and `<name>-test.json`. Create the folder first.
 
 - **Built-in seat** (`agent` is set): `subagent_type` is the `agent` value, for example `brutal-scholar:historian`. Pass `model` only when the seat's `model` differs from its `agent_model`. A seat whose `model` is `inherit` while its `agent_model` is not runs like a custom seat.
 - **Custom seat** (`agent` is null): get its text with `brutal-scholar persona show <name> --json`. Dispatch `general-purpose` with the persona's `data.body` as the first part of the prompt, then the task. Pass `model` as the seat's `model`, except `inherit` (then leave `model` out).
@@ -137,7 +137,7 @@ Never drop an element without recording it, never write an answer for a seat, ne
 
 ### Round 1, blind
 
-Dispatch every working seat (Step 2) with its round-1 task, then check the answers (Step 3). Write the kept items, keyed by persona name, to `<folder>/answers/round-1-items.json`.
+Dispatch every working seat (Step 2) with its round-1 task, then check the answers (Step 3). Write the kept items, keyed by persona name, to `<folder>/answers/round-1-items.json` (a seat with both attack and test: its attack items, then its test items, in one list).
 
 ### Pool
 
@@ -223,10 +223,10 @@ The tournament folder already holds `tournament.json`. The command works out eve
    - `rule`: every pair is judged, and some split evenly (`data.open_round.split`): go to step 4.
    - `pair`: go to step 2.
 2. Run `brutal-scholar tournament pair <dir> --json`. The round's pairs are `data.pairs`, with titles and `recused`, the personas that proposed either candidate; `data.bye` sits this round out.
-3. Each voting seat judges the round's pairs it is not recused from (its name is not in the pair's `recused`). A seat with no such pair sits the round out. Dispatch each with the task `ideas judge`, the candidates file, the prior-work file and its own pairs (by `a` and `b`), and check its answer with `--pairs`. Add `"judge": "<seat name>"` to every kept judgment, write all of the round's judgments into one file, `round-<N>-judgments.json` in the tournament folder, and record them in one call:
+3. Each voting seat judges the round's pairs it is not recused from (its name is not in the pair's `recused`). A seat with no such pair sits the round out. Dispatch each with the task `ideas judge`, the candidates file, the prior-work file and its own pairs (by `a` and `b`), and check its answer with `--pairs`. Add `"judge": "<seat name>"` to every kept judgment, write all of the round's judgments into one file, `<folder>/round-<N>-judgments.json`, and record them in one call:
 
    ```
-   brutal-scholar tournament record <dir> --from <dir>/round-<N>-judgments.json --json
+   brutal-scholar tournament record <dir> --from <folder>/round-<N>-judgments.json --json
    ```
 
    The command refuses a judgment from a proposer of either candidate, one without all five criteria, or one whose `winner` contradicts its own criteria: the check catches these first. If it still refuses one, move that judgment to `rejected` with the command's message, and record the rest. Never change a judge's verdict. Then go back to step 1.

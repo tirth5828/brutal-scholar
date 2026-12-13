@@ -5,7 +5,7 @@ description: The tournament stage of the brutal-scholar idea pipeline. The mad s
 
 # Idea tournament
 
-Find better versions of the idea and rank them with evidence. The personas propose and judge; the command's `tournament` actions keep the schedule and the Elo arithmetic. This stage needs `intake.md` and `prior-work.md` in the idea's folder.
+Find better versions of the idea and rank them with evidence. The personas propose and judge; the command's `tournament` actions keep the schedule, decide each pair and keep the Elo arithmetic. This stage needs `intake.md` and `prior-work.md` in the idea's folder. The panel's own files (the answer files, the proposals, each round's judgments, the chair's ruling) go in `<idea folder>/tournament/`, which `idea set --redo tournament` sets aside with the stage's other files.
 
 **Never wait for the user.** Every choice you make alone goes under "Assumptions" in `tournament.md`.
 
