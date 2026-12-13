@@ -81,7 +81,7 @@ _TYPES = {"string": lambda v: isinstance(v, str),
 
 
 def log(message: str) -> None:
-    print(f"brutal-scholar mcp: {message}", file=sys.stderr, flush=True)
+    print(f"brutal-scholar-mcp: {message}", file=sys.stderr, flush=True)
 
 
 class RpcError(Exception):
