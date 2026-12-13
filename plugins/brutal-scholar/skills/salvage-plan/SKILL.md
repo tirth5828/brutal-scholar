@@ -74,6 +74,6 @@ Exactly one of: submit now / repair and submit / substantial rebuild / redirect 
 do not submit in this form. Then 2 or 3 sentences of reasons.
 ```
 
-The final call may carry one open, decisive precondition: "<call>, provided <precondition>", when an UNCERTAIN or `eligibility` issue would change the call (for example "repair and submit, provided the EMNLP 2024 record is not this work"). Say in one sentence what the call becomes if the precondition fails. It is still exactly one call: never two calls, and never more than one precondition.
+The final call may carry one open, decisive precondition: "<call>, provided <precondition>", when an UNCERTAIN or `eligibility` issue would change the call (for example "repair and submit, provided the workshop version had no archival proceedings"). Say in one sentence what the call becomes if the precondition fails. It is still exactly one call: never two calls, and never more than one precondition.
 
 Tell the orchestrator the final call and the three highest-return fixes.
