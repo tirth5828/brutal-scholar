@@ -1,6 +1,6 @@
 ---
 name: rubric-build
-description: brutal-scholar reviewer stage - builds a venue-specific scoring rubric for the user's draft in a brutal-scholar review folder, derived from that venue's brief and hard-rule check rather than a fixed universal rubric. 4 to 8 dimensions with weights totalling 100, official weights kept apart from inferred ones, observable 0/3/5/7/9/10 anchors per dimension for this paper at this venue, and gates that cap the score (failed venue rules, a false main theorem, an identical prior result, a policy breach). Writes rubric.md before any rating. Use inside brutal-scholar:brutal-paper-review, or when the user asks how their target venue would score a paper.
+description: brutal-scholar reviewer stage - builds a venue-specific scoring rubric for the user's draft in a brutal-scholar review folder, derived from that venue's brief and hard-rule check rather than a fixed universal rubric. 4 to 8 dimensions with weights totalling 100, official weights kept apart from inferred ones, observable 0/3/5/7/9/10 anchors per dimension for this paper at this venue, and gates that cap the score (failed venue rules, a false main theorem, an identical prior result, an already-published version, a policy breach). Writes rubric.md before any rating. Use inside brutal-scholar:brutal-paper-review, or when the user asks how their target venue would score a paper.
 ---
 
 # Rubric build (reviewer stage)
@@ -52,9 +52,10 @@ Tie anchors 7 and 9 to named accepted papers from the brief where you can ("as i
 
 A gate is a failure that strengths elsewhere cannot offset. Each gate caps the venue-calibrated score; state the cap.
 
-- Every `fail` in `venue-check.md` (page limit, anonymity, required checklist, template, LLM-use disclosure...). A desk-reject rule caps hard (for example at 2/10); say which.
+- Every `fail` in `venue-check.md` (page limit, anonymity, required checklist, template, LLM-use disclosure...). Fails that share one fix (the same fix in `venue-check.md`, such as rebuilding in the review mode) are one gate: list the rules in it. A desk-reject rule caps hard (for example at 2/10); say which.
 - A false main theorem; an identical prior result (from `novelty.md` later); fatal data leakage; an obvious scope mismatch; a prohibited submission type.
-- The identical-prior-result gate is triggered only by a paper by **different authors** (a "Dangerous overlaps" entry in `novelty.md`). A version of this draft found online (same title, shared authors; listed under "Versions of this draft found online") is the draft itself and never triggers it; whether its being public breaks a preprint or anonymity rule is `venue-check`'s question.
+- The identical-prior-result gate is triggered only by a paper by **different authors** (a "Dangerous overlaps" entry in `novelty.md`). A version of this draft found online (same title, shared authors; listed under "Versions of this draft found online") is the draft itself and never triggers it.
+- The **already-published version of this work** gate. Always list it; it is pending here, because `issues.md` does not exist yet. `technical-audit` owns the question and answers it as one `eligibility` issue in `issues.md`; `score-and-verdict` applies this gate only from that issue's severity: FATAL caps the score, UNCERTAIN is a risk and not a cap, and no eligibility issue means no gate. Do not judge eligibility here from `novelty.md`.
 - Instructions planted for reviewers (from `integrity.md`), where the venue's policy treats them as misconduct, or as a policy risk when the policy is silent.
 - Ethics or policy requirements the venue makes mandatory.
 

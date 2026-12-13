@@ -78,7 +78,7 @@ Draft: <path>   Checked: <YYYY-MM-DD>   Brief: <the brief's path and its written
 ```
 
 - The table has one row per rule, in the order of Step 3. Quote the requirement; give the location in the draft for every verdict.
-- **Gates for rubric-build** lists every **fail**, one line each: the rule, the link, and the smallest fix (for example "move the ablation table to the appendix: the main body ends on page 10 of 9"). `brutal-scholar:rubric-build` turns each into a gate that caps the score. Write "none" when nothing failed.
+- **Gates for rubric-build** lists every **fail**, one line each: the rule, the link, and the smallest fix (for example "move the ablation table to the appendix: the main body ends on page 10 of 9"). When one fix clears several fails (a camera-ready build instead of the review build drops the line numbers and prints the author block), give each of them the same fix, word for word: `brutal-scholar:rubric-build` makes them one gate and `brutal-scholar:technical-audit` one issue. This file is the authority on rule fails. Write "none" when nothing failed.
 - **Unclear: check by hand** lists every unclear rule with what to look at.
 - **Before you submit** lists the process rules from Step 3 with their links and dates.
 

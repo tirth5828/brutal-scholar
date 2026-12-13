@@ -32,7 +32,7 @@ Use the paper deadline (with its timezone) and say where the date came from. If 
 
 ## Step 2. Sort every issue into one bucket
 
-1. **Blockers (non-negotiable).** Anything that guarantees rejection while it stands: a false main claim, novelty that is already published, major confounding, a scope mismatch, a failed hard rule (desk rejection), planted instructions, fabricated references.
+1. **Blockers (non-negotiable).** Anything that guarantees rejection while it stands: a false main claim, novelty that is already published by others, a FATAL `eligibility` issue (this work already published at a peer-reviewed venue), major confounding, a scope mismatch, a `venue rule` issue (desk rejection; one blocker per issue, since each is one fix), planted instructions, fabricated references.
 2. **High-return fixes.** The least work that would answer a major objection rigorously: a theorem restated with its missing assumption, one added experiment or baseline, a change of framing, an argument made explicit, a second dataset.
 3. **Polish.** Worth doing, but it will not rescue a rejection.
 
@@ -73,5 +73,7 @@ The deadline, its source, and whether the blockers and top fixes fit before it.
 Exactly one of: submit now / repair and submit / substantial rebuild / redirect venue /
 do not submit in this form. Then 2 or 3 sentences of reasons.
 ```
+
+The final call may carry one open, decisive precondition: "<call>, provided <precondition>", when an UNCERTAIN or `eligibility` issue would change the call (for example "repair and submit, provided the EMNLP 2024 record is not this work"). Say in one sentence what the call becomes if the precondition fails. It is still exactly one call: never two calls, and never more than one precondition.
 
 Tell the orchestrator the final call and the three highest-return fixes.

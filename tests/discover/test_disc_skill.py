@@ -78,7 +78,7 @@ def test_the_drafts_own_versions_are_set_aside_and_never_prior_work():
     assert "Drop the draft's own library entry" in body and "never as a candidate" in body
     assert "**by different authors**" in body and "never an overlap" in body
     template = _template(body)
-    assert "## Versions of this draft found online" in template and "Note for venue-check" in template
+    assert "## Versions of this draft found online" in template and "Note for technical-audit" in template
     assert template.index("## Dangerous overlaps") < template.index("## Versions of this draft found online") \
         < template.index("## Closest work by part")
     for name in ("technical-audit", "rubric-build", "score-and-verdict"):

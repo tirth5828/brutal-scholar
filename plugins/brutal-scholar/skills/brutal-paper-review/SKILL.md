@@ -135,7 +135,7 @@ Always in this order. Never lead with a score.
 1. **Integrity**, if `integrity.md` lists alerts: one line each. Hidden instructions in a submission are treated as misconduct at many venues; say so plainly.
 2. **Ranked issues**, from the `## Ranked issues` section of `scorecard.md`: every FATAL and MAJOR issue, then the top MINOR ones. One line each: id, severity, location, the finding, the corrective test.
 3. **The four provisional scores**, one line each (venue-calibrated with its gate cap if any, scientific merit, venue fit, submission readiness), with the accepted paper each is anchored to. Say they are provisional and are not acceptance chances.
-4. **The salvage decision** from `salvage.md`: the final call and the three highest-return fixes.
+4. **The salvage decision** from `salvage.md`: the final call (with its precondition, if it carries one) and the three highest-return fixes.
 5. **Where things are:** `report.md`, `language.patch` (the draft was not edited), the framings in `represented/`, and the review folder.
 
 Keep it short. The report holds the detail.

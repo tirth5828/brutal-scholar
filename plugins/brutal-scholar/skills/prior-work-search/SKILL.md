@@ -30,7 +30,7 @@ When the user asks directly ("has anyone done X?"), there is no input file. Writ
 5. **Quotes come only from text you actually read.** Copy the passage word for word, at most two sentences. The page is the number in the nearest `<!-- page N -->` mark above the passage. A paper you could not read in full is marked "abstract only", and its quote, if any, is from the abstract and says so.
 6. **Every overlap names its paper** by title, year and an identifier (DOI, arXiv ID, OpenAlex ID or library entry ID).
 7. **Tag every online command** with `--purpose <tag>`, so the outbound log shows which review or idea each request served. A review's tag also puts each request in that review folder's `outbound.jsonl`.
-8. **The draft's own versions are not prior work.** A researcher's draft is often already on arXiv, or published. Its library entry and any record of the same paper (Step 1b) are set aside, listed once under "Versions of this draft found online", and never called an overlap or an identical prior result. Only a paper by **different authors** can be a dangerous overlap.
+8. **The draft's own versions are not prior work.** A researcher's draft is often already on arXiv, or published. Its library entry and any record of the same paper (Step 1b) are set aside and listed once under "Versions of this draft found online": never in the per-part table, never an overlap, and they never trigger the identical-prior-result gate. Whether a version makes the draft ineligible at the venue (already published, dual submission, a preprint rule) is `technical-audit`'s question, which it answers as one `eligibility` issue. Only a paper by **different authors** can be a dangerous overlap.
 
 ## Step 1. Read the input and split it into parts
 
@@ -62,7 +62,7 @@ brutal-scholar entry list --kind draft --json
 
 Keep this identity in the conversation. It is only compared with what comes back; it is never sent (rule 3 still holds: the draft's title is never a query).
 
-A record is a **version of this draft** when it has the draft's DOI or arXiv ID, or when its title is the draft's (at least 90% alike: the same words, ignoring case, punctuation and a word or two of the subtitle) and its author list shares at least one name with the draft's. When the draft's authors are unknown, a record with the draft's title is a *possible* version: list it there, say the authors could not be compared, and do not treat it as prior work by others.
+A record is a **version of this draft** when it has the draft's DOI or arXiv ID, or when its title is the draft's (at least 90% alike: the same words, ignoring case, punctuation and a word or two of the subtitle) and its author list shares at least one name with the draft's, or when the user says it is a version of their draft. When the draft's authors are unknown, a record with the draft's title is a *possible* version: list it there, say the authors could not be compared, and do not treat it as prior work by others.
 
 ## Step 2. Write the queries
 
@@ -169,7 +169,7 @@ For each part, write:
 A **dangerous overlap** is a part where a paper **by different authors** (no author in common with the draft) has the same problem, method and setting, or already shows the claimed effect. List every one; do not soften it. Only such a paper can be the "identical prior result" that `rubric-build` and `score-and-verdict` treat as a gate.
 
 - A version of this draft (Step 1b) is never an overlap: it is the draft itself.
-- A paper by some of the same authors under another title is their earlier work: give it a row like any close paper, name the shared authors, and leave the judgment to `venue-check` (dual submission, self-overlap). It never triggers the identical-result gate.
+- A paper by some of the same authors under another title is their earlier work: give it a row like any close paper, name the shared authors, and leave the judgment (self-overlap, or dual submission if it is the same work) to `technical-audit`. It never triggers the identical-result gate.
 
 ## Step 9. Write the output file
 
@@ -187,10 +187,10 @@ Mode: <full|quick>. Embargo: <yes|no>. Searched on <YYYY-MM-DD>. Input: <file na
 
 ## Versions of this draft found online
 
-- <Title> (<year>, <id>, <arXiv or venue>): the draft's own version (same title; shared authors: <names>). Not prior work.
+- <Title> (<year>, <id>): the draft's own version (same title; shared authors: <names>, or "the user says so"), appeared at <arXiv, another preprint server, or the venue that published it, with its year>. Not prior work.
 (or: None found in this search.)
 
-Note for venue-check: a public version of a draft under double-blind review may break the venue's preprint or anonymity policy; check it there.
+Note for technical-audit: these are set aside here. Whether one makes the draft ineligible at this venue (published at a peer-reviewed venue, dual submission, preprint rules) is decided there, as one eligibility issue.
 
 ## Closest work by part
 
@@ -222,7 +222,7 @@ Note for venue-check: a public version of a draft under double-blind review may 
 
 Keep the parts' wording short. The file is plain Markdown: no HTML, nothing hidden.
 
-Then tell the caller, in two to four lines: the output path, the number of dangerous overlaps (naming the parts), any versions of this draft found online (for `venue-check`), and any deferred source that should be searched again later.
+Then tell the caller, in two to four lines: the output path, the number of dangerous overlaps (naming the parts), any versions of this draft found online (for `technical-audit`'s eligibility check), and any deferred source that should be searched again later.
 
 ## When a command fails
 
