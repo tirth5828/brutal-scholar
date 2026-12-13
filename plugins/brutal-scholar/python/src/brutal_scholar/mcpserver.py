@@ -111,7 +111,9 @@ def _search(server: "Server", arguments: dict, ctx) -> dict:
         raise UsageError("The query is empty.", "Pass some words to search for.")
     paths = ctx.paths()
     store = Store(paths)
-    hits = Index(paths, store).search(query, k=arguments.get("k", 10), mode="vector")
+    index = Index(paths, store, embedder=server.embedder)
+    hits = index.search(query, k=arguments.get("k", 10), mode="vector")
+    server.embedder = index.embedder        # loaded by this search: the next one reuses it, no second load
     return {"query": clean(query, 300), "hits": _shape(hits, store, ctx)}
 
 
@@ -185,6 +187,7 @@ class Server:
         self.data_dir = data_dir
         self.protocol = LATEST
         self.client = None
+        self.embedder = None                # the search model, loaded by the first search and kept
         self.methods = {"initialize": self._initialize, "ping": lambda params: {},
                         "tools/list": lambda params: {"tools": TOOLS}, "tools/call": self._call}
 

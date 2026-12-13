@@ -66,6 +66,16 @@ def test_search_finds_papers_and_carries_the_content_notice(paths, entries, data
     assert result["structuredContent"] == body
 
 
+def test_the_search_model_is_loaded_once_per_session(paths, entries, data_dir, monkeypatch):
+    from brutal_scholar import embed
+    synced(paths)
+    real, loads = embed.get_embedder, []
+    monkeypatch.setattr(embed, "get_embedder", lambda *a, **k: loads.append(1) or real(*a, **k))
+    replies = run_server(init(0), call(1, "search", query="zebra"), call(2, "search", query="quantum"),
+                         data_dir=data_dir)
+    assert [payload(r)["ok"] for r in replies[1:]] == [True, True] and len(loads) == 1
+
+
 def test_older_clients_get_no_structured_content(paths, entries, data_dir):
     synced(paths)
     reply = tool(data_dir, "search", version="2025-03-26", query="quantum error")
