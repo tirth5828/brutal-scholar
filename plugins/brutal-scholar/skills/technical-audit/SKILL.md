@@ -34,7 +34,7 @@ Run `brutal-scholar:persona-panel` with:
 - the task: "Audit this manuscript for <venue key> <year> <track>. Each item is a located finding with severity FATAL, MAJOR, MINOR or UNCERTAIN and its evidence. No invented defects.";
 - personas to skip only when their lens has nothing to check (the mathematician on a paper with no formal claims), with the reason.
 
-Round 1 is blind and independent; round 2 lets each persona support or challenge pooled, unnamed items with evidence only; the area chair rules on disputes and keeps dissent. The panel skill runs all of it. Under an embargo, tell it so: personas use the library only.
+Round 1 is blind and independent; round 2 lets each persona support or challenge pooled, unnamed items with evidence only; the area chair rules on disputes and keeps dissent. The panel skill runs all of it: each seat writes its answer to a file, which the command checks, with one retry, before anything is kept. The seats run no search: `novelty.md` is their prior-work search. If the panel skill reports that a lens needs another search, run it, save its results as a file, and add that file to the artifacts. Under an embargo, tell the panel skill so, for the record.
 
 ## Step 3. Your own pass
 
@@ -60,7 +60,7 @@ Deduplicate the panel's ruling and your pass into one list. The personas read `a
 - **class**, exactly one: bad science, under-supported science, incremental but sound, scope mismatch, presentation defect, venue rule, eligibility;
 - **location** (page, section, equation, figure, table; `file:line` too for LaTeX) and the ledger IDs it affects;
 - **finding** and **evidence** (a quote of at most 25 words, a worked check, or a source from `novelty.md`);
-- **raised by**: who raised it in round 1, read from the pooled `sources` (persona names) in `panel-round1.json`, not from the ruling's counts: "n of m in round 1 (names)", m being the seats that answered. Then round 2 from `panel-round2.json`: "s support (i independent), c challenge", where a stance marked `"own": true` (the seat raised the item itself) is support but not independent. "lead reviewer" for your own items;
+- **raised by**: who raised it in round 1, read from the pooled `sources` (persona names) in `panel-round1.json`, not from the ruling's counts: "n of m in round 1 (names)", m being the seats that answered. Then round 2 from `panel-round2.json`: "i independent support, o own support, c challenge", where a stance marked `"own": true` (the seat raised the item itself) is own support, never counted as independent. "lead reviewer" for your own items;
 - **dissent** and the chair's ruling, kept even when the issue stands;
 - **corrective test**: the smallest proof, experiment, baseline or rewrite that would settle it, and its effort (hours, days, weeks).
 
@@ -109,7 +109,7 @@ Counts per class and per severity.
 Real strengths, each with its location.
 
 ## Panel
-Who sat, each with the model it ran on (from `seats` in `panel-round1.json`), who was absent, skipped or dropped and why; the panel files.
+Who sat, each with the model it ran on (from `seats` in `panel-round1.json`), who was absent, skipped, recused or dropped and why; whether seats ran as general-purpose subagents (`fallback`); the retries and the rejected answers, with the check's reasons; the files a seat said it did not read (`not_read`); the subagent calls (`calls`); the panel files.
 
 ## Head-to-head with accepted papers
 | Accepted paper | Why chosen | Comparison | Caveat |

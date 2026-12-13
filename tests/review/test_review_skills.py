@@ -146,7 +146,7 @@ def test_the_final_call_is_one_call_with_at_most_one_decisive_precondition():
 def test_round_1_records_each_seat_with_the_model_it_ran_on():
     panel = _skill("persona-panel")
     r1 = panel[panel.index("Write `panel-round1.json`"):panel.index("### Round 2")]
-    assert '"seats": [{"name": "<name>", "model": "<the model it ran on>"}]' in r1
+    assert '"seats": [{"name": "<name>", "model": "<the model it ran on>", "dispatched_as": "<subagent type>",' in r1
     assert '"seats": ["<names that answered>"],\n  "absent"' not in r1
 
 
@@ -165,7 +165,7 @@ def test_the_audit_reads_who_raised_what_from_the_pooled_sources_and_models_from
     audit = _skill("technical-audit")
     step4 = _section(audit, "## Step 4.", "## Step 5.")
     assert "`panel-round1.json`" in step4 and "pooled `sources`" in step4 and "not from the ruling's counts" in step4
-    assert "s support (i independent), c challenge" in step4 and '"own": true' in step4
+    assert "i independent support, o own support, c challenge" in step4 and '"own": true' in step4
     panel = _section(audit, "## Panel", "## Head-to-head with accepted papers")
     assert "`seats`" in panel and "model" in panel
 
