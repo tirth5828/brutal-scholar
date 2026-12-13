@@ -15,7 +15,7 @@ brutal-scholar idea list --state parked --json
 brutal-scholar idea show <id> --json
 ```
 
-`list` gives each idea's `id`, `state`, `mode`, `stages`, `next` and a short `gist` (the first line of the seed), plus `counts` per state. `show` adds the files present (`artifacts`), the notes and the paths. When the user names an idea by topic, find it by its gist; if two could match, show both and ask which.
+`list` gives each idea's `id`, `state`, `mode`, `stages`, `next` and a short `gist` (the first line of the seed), plus `counts` per state. `show` adds the files present (`artifacts`), the notes, the paths, and the subagent calls each stage made (`calls`, and `calls_total` for the whole run). When the user names an idea by topic, find it by its gist; if two could match, show both and ask which.
 
 ## The rules
 
@@ -80,7 +80,7 @@ The idea must be researched or forged. Promote it into a new project or link it 
 brutal-scholar idea set <id> --state seed --json
 ```
 
-The stages already done stay done. To research it again from a stage, rerun that stage; its old files and those of every later stage are set aside in the idea's `old/` folder, never deleted:
+The stages already done stay done. To research it again from a stage, rerun that stage; its old files and those of every later stage, with their working files (the tournament's panel files and judgments, the forge's round folders), are set aside in the idea's `old/` folder, never deleted. Their subagent-call tallies move into the idea's notes:
 
 ```
 brutal-scholar idea set <id> --redo prior-work --json
