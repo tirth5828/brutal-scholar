@@ -2,8 +2,21 @@
 
 Online paper sources, key-free: OpenAlex, arXiv, Crossref, CORE and dblp (SPARQL).
 Only short queries leave the machine; --embargo sends nothing at all.
+
+    sources search <query|-> [--source NAME ...] [-k N] [--year RANGE] [--purpose TAG] [--embargo]
+    sources refs <id> [-k N] [--purpose TAG]     works this one cites (OpenAlex)
+    sources cites <id> [-k N] [--purpose TAG]    works citing this one (OpenAlex)
+    sources get <id> [--purpose TAG]             one work: metadata, abstract, open-access link
+    sources fetch <id> [--purpose TAG]           an open-access PDF into papers/, with page-anchored text
+    sources budget                               what each source allows now; sends nothing
+
+A source that cannot answer now is listed under `deferred` and the command still
+exits 0. A query over 300 characters is a usage error (exit 2), so a draft passage
+or an idea's text is never sent. The work itself lives in `discover.py`.
 """
-from ._stub import actions, pending
+import sys
+
+from ._stub import actions
 
 SOURCES = ("openalex", "arxiv", "crossref", "core", "dblp")
 
@@ -32,5 +45,59 @@ def register(sub, common):
     s.add_parser("budget", parents=[common], help="requests left today per source")
 
 
+def _deferral_warning(ctx, deferred) -> None:
+    if deferred:
+        names = ", ".join(sorted({d["source"] for d in deferred}))
+        ctx.warn(f"Deferred for now: {names}. The other sources' results are here; run the same command later "
+                 "to fill the gap, and report the deferred searches as not run.")
+
+
 def run(args, ctx):
-    pending("sources", args.action)
+    from .. import discover
+    from ..config import load_config
+    from ..errors import UsageError
+
+    if args.action == "search":
+        query = args.query
+        if query is None:
+            raise UsageError("No query was given.", 'Give a few keywords: `brutal-scholar sources search '
+                                                    '"graph oversmoothing" --json`, or - to read them from stdin.')
+        if query.strip() == "-":
+            query = sys.stdin.read()
+        query = discover.check_query(query)              # before anything else: a long text never goes further
+        years = discover.parse_years(args.year)
+        k = discover.clamp_k(args.k, ctx.warn)
+        names = args.source or list(discover.DEFAULT_SOURCES)
+        if args.embargo:
+            return discover.search(query, sources=names, k=k, years=years, embargo=True)
+        paths = ctx.paths().ensure()
+        transport = discover.Tagged(discover.transport_for(paths, load_config(paths)), args.purpose)
+        data = discover.search(query, transport=transport, sources=names, k=k, years=years,
+                               library=discover.library_finder(paths))
+        _deferral_warning(ctx, data["deferred"])
+        return data
+
+    if args.action == "budget":
+        paths = ctx.paths().ensure()
+        return discover.budget(discover.transport_for(paths, load_config(paths)))
+
+    discover.parse_id(args.id)                           # a malformed ID is a usage error before any request
+    paths = ctx.paths().ensure()
+    transport = discover.Tagged(discover.transport_for(paths, load_config(paths)), args.purpose)
+    if args.action in ("refs", "cites"):
+        k = discover.clamp_k(args.k, ctx.warn, 1, 200)
+        data = discover.citations(args.action, args.id, transport=transport, k=k,
+                                  library=discover.library_finder(paths))
+        if not data["found"] and not data["deferred"]:
+            ctx.warn("OpenAlex does not know this work, so its citations cannot be listed.")
+    elif args.action == "get":
+        data = discover.get_work(args.id, transport=transport, library=discover.library_finder(paths))
+        if not data["found"] and not data["deferred"]:
+            ctx.warn("No source knows this identifier. Check it, or find the paper with `sources search`.")
+    else:                                                # fetch
+        data = discover.fetch(args.id, paths=paths, transport=transport)
+        if not data["fetched"]:
+            ctx.warn(f"Not fetched: {data.get('reason', 'no reason given')}. Use the abstract and mark the paper "
+                     "abstract only.")
+    _deferral_warning(ctx, data.get("deferred") or [])
+    return data

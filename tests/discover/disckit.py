@@ -51,10 +51,10 @@ def make_pdf(path: Path, title: str = "Attention Is All You Need") -> bytes:
     return path.read_bytes()
 
 
-def add_entry(paths, *, title: str, doi=None, arxiv=None, kind="reference"):
+def add_entry(paths, *, title: str, doi=None, arxiv=None, kind="reference", author="Ashish Vaswani"):
     """Put one entry in the library, the way `add` does, and return its id."""
     from brutal_scholar.model import Author, Entry, Ids
     from brutal_scholar.store import Store
     entry = Entry(kind=kind, kind_confirmed=True, ids=Ids(doi=doi, arxiv=arxiv), title=title,
-                  authors=[Author(name="Ashish Vaswani")])
+                  authors=[Author(name=author)])
     return Store(paths).create(entry).id
