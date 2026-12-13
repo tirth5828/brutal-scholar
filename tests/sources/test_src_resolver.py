@@ -4,7 +4,7 @@ import urllib.error
 import urllib.parse
 
 import pytest
-from conftest import FIXTURES, CountingTransport, FakeOpener, NothingThereTransport
+from srckit import FIXTURES, CountingTransport, FakeOpener, NothingThereTransport
 
 from brutal_scholar.config import Config
 from brutal_scholar.fsutil import read_json, read_jsonl

@@ -6,7 +6,7 @@ few inline bodies below are hand-written and say so.
 import json
 
 import pytest
-from conftest import CountingTransport
+from srckit import CountingTransport
 
 from brutal_scholar.http import HttpResponse, ReplayTransport, UnknownRequest
 from brutal_scholar.model import Resolved

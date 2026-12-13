@@ -1,6 +1,6 @@
 """`brutal-scholar resolve --pending`, in-process, on recorded answers."""
 import pytest
-from conftest import FIXTURES, CountingTransport
+from srckit import FIXTURES, CountingTransport
 from test_src_resolver import ATTENTION, EMPTY_FEED, ZEBRA, arxiv_title
 
 from brutal_scholar.http import ReplayTransport

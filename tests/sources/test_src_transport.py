@@ -11,7 +11,7 @@ import time
 import urllib.error
 
 import pytest
-from conftest import PROXY, SECRET, T0, FakeClock, FakeOpener
+from srckit import PROXY, SECRET, T0, FakeClock, FakeOpener
 
 from brutal_scholar import __version__
 from brutal_scholar.config import Config
