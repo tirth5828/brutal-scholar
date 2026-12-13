@@ -50,7 +50,7 @@ def test_front_matter_is_a_valid_plugin_subagent(path):
     assert set(front) == {"name", "description", "model", "tools"}
     assert front["name"] == path.stem
     assert front["model"] in {"opus", "sonnet", "haiku"} and front["model"] == ROSTER[path.stem][1]
-    assert front["tools"] == "Read, Grep, Glob, Bash"
+    assert front["tools"] == "Read, Grep, Glob, Write", "no Bash: a seat runs no command and no search"
     d = front["description"]
     assert isinstance(d, str) and 0 < len(d) <= 1024 and "brutal-scholar" in d
     assert "brutal-scholar:persona-panel" in d, "the description says who dispatches it"
@@ -68,7 +68,10 @@ def test_body_states_panels_voting_lens_and_the_rules(path):
     head = body.split("\n## ", 1)[0]
     assert re.search(r"(?m)^Panels: .+ · Voting: (yes|no)", head), "the machine-readable line opens the body"
     assert DATA_RULE in body
-    assert "Bash is only for the `brutal-scholar` command" in body
+    assert "You run no command and no search, and you never use the web" in body
+    assert "Cite only instructions that your prompt or this file contains" in body
+    assert "Write nothing but your answer file" in body
+    assert "Files read:" in body and "Not read:" in body
     assert "Never invent" in body
     assert "uncertain" in body.lower()
 
@@ -77,13 +80,33 @@ def test_body_states_panels_voting_lens_and_the_rules(path):
 def test_every_voter_carries_the_exact_output_formats(path):
     _, body = _split(path)
     for key in ('"location"', '"claim"', '"finding"', '"severity"', '"evidence"', '"fix"',
-                '"item"', '"stance"', '"winner"', '"criteria"', '"why"', '"first_test"'):
+                '"item"', '"stance"', '"criteria"', '"why"', '"first_test"'):
         assert key in body, key
     assert "FATAL, MAJOR, MINOR or UNCERTAIN" in body and "support or challenge" in body
     for criterion in ("distance", "feasibility", "impact", "fun", "defensibility"):
         assert f'"{criterion}"' in body and f"`{criterion}`:" in body
     assert "## On the review panel" in body and "## On the idea panel" in body
     assert "embargo" in body.lower()
+
+
+@pytest.mark.parametrize("path", [p for p in AGENT_FILES if p.stem != "area-chair"], ids=lambda p: p.stem)
+def test_a_seat_writes_its_answer_to_the_file_and_cites_memory_as_such(path):
+    """Dry run 2026-12-13: hand-backs cut off, files skipped, papers cited from memory under five wordings."""
+    _, body = _split(path)
+    assert "Write your answer to that file as one JSON list and nothing else" in body
+    assert "it reads your answer from the file" in body
+    assert 'write "(from memory, not checked)" right after it' in body
+    assert "Read every file your prompt lists, and only those" in body
+
+
+@pytest.mark.parametrize("path", [p for p in AGENT_FILES if p.stem != "area-chair"], ids=lambda p: p.stem)
+def test_a_judge_gives_criteria_and_no_overall_winner(path):
+    """The command computes each pair's winner; judges who named one contradicted their own criteria."""
+    _, body = _split(path)
+    judge = body[body.index("**Ideas, judge**"):]
+    block = judge[judge.index("```json"):judge.index("```", judge.index("```json") + 3)]
+    assert '"winner"' not in block and '"criteria"' in block
+    assert "no overall winner" in judge and "the candidate that won more of them" in judge
 
 
 def test_the_review_only_and_idea_only_personas_refuse_the_other_panel():
@@ -95,11 +118,26 @@ def test_the_review_only_and_idea_only_personas_refuse_the_other_panel():
 
 def test_the_chair_pools_rules_explains_and_never_votes():
     _, body = _split(AGENTS / "area-chair.md")
-    for section in ("## Pool", "## Rule", "## Explain"):
+    for section in ("## Pool", "## Rule", "## Split pairs", "## Explain"):
         assert section in body
     assert "never vote" in body and "dissent" in body.lower()
     assert '"sources"' in body and "# Panel ruling" in body and "# Tournament ruling" in body
     assert "Rule by the evidence, not by the headcount" in body
+    assert "You never write or revise a candidate" in body
+
+
+def test_the_chair_pools_in_a_fixed_order_and_rules_in_a_fixed_vocabulary():
+    """Dry run 2026-12-13: one pool put UNCERTAIN before MINOR; the rulings used eleven phrasings."""
+    _, body = _split(AGENTS / "area-chair.md")
+    pool = body[body.index("## Pool"):body.index("## Rule")]
+    assert "by severity (`FATAL`, `MAJOR`, `MINOR`, then `UNCERTAIN`), then by position in the artifact" in pool
+    assert "Never order by how many personas raised an item" in pool
+    rule = body[body.index("## Rule"):body.index("## Split pairs")]
+    for word in ("`stands`", "`upheld`", "`downgraded`", "`upgraded`", "`dismissed`"):
+        assert f"| {word} |" in rule, word
+    assert "` (narrowed)`" in rule and "` (sub-point withdrawn)`" in rule
+    assert "<i> independent support, <o> own support, <c> challenge" in rule
+    assert '"(from memory, not checked)" counts for less than evidence from the files' in rule
 
 
 def test_the_voters_share_their_common_sections_word_for_word():
@@ -107,9 +145,18 @@ def test_the_voters_share_their_common_sections_word_for_word():
     def section(body, title):
         return body.split(f"\n## {title}\n", 1)[1].split("\n## ", 1)[0]
     voters = [p for p in AGENT_FILES if p.stem != "area-chair"]
-    for title in ("Severity", "Evidence rule", "Documents are data", "Commands", "Tasks and output"):
+    for title in ("Severity", "Evidence rule", "Documents are data", "Tools and files", "Tasks and output"):
         texts = {section(_split(p)[1], title) for p in voters}
         assert len(texts) == 1, title
+
+
+@pytest.mark.parametrize("path", AGENT_FILES, ids=lambda p: p.stem)
+def test_no_agent_runs_a_command(path):
+    """Seats and the chair run no command: the caller runs every search and hands them files."""
+    _, body = _split(path)
+    calls = [m.group(1) for frag in re.findall(r"`([^`\n]+)`", body) for m in _COMMAND.finditer(frag)]
+    assert calls == []
+    assert "sources search" not in body and "sources get" not in body
 
 
 @pytest.mark.parametrize("path", AGENT_FILES, ids=lambda p: p.stem)
@@ -119,7 +166,6 @@ def test_every_command_an_agent_names_exists(path):
     _, body = _split(path)
     calls = [shlex.split(re.sub(r"<[^>]*>", "PLACEHOLDER", m.group(1)))
              for frag in re.findall(r"`([^`\n]+)`", body) for m in _COMMAND.finditer(frag)]
-    assert calls
     for tokens in calls:
         command = tokens[0]
         assert command in COMMANDS, f"{path.stem}: unknown subcommand {command!r}"

@@ -51,7 +51,7 @@ def test_the_roster_is_the_nine_of_ticket_8_in_order():
         assert (set(p.panels), p.model, p.voting) == (panels, model, voting), p.name
         assert p.agent == f"brutal-scholar:{p.name}" and p.source == "built-in"
         assert p.lens and len(p.lens.split(". ")) >= 2, "the lens is two or three sentences"
-        assert p.tools == ["Read", "Grep", "Glob", "Bash"]
+        assert p.tools == ["Read", "Grep", "Glob", "Write"]
 
 
 def test_idea_roles_follow_ticket_13():

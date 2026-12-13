@@ -157,8 +157,8 @@ def test_round_2_marks_a_seats_stance_on_its_own_item_and_the_ruling_counts_inde
     assert "(<i> independent)" in r2 or "independent" in r2
     _, chair = _parts(AGENTS / "area-chair.md")
     rule = chair[chair.index("## Rule"):chair.index("## Explain")]
-    assert "`own`" in rule and "<s> support (<i> independent), <c> challenge" in rule
-    assert "independent" in rule and "excludes" in rule
+    assert "`own`" in rule and "<i> independent support, <o> own support, <c> challenge" in rule
+    assert "adds no corroboration" in rule and "never the two together" in rule
 
 
 def test_the_audit_reads_who_raised_what_from_the_pooled_sources_and_models_from_seats():
