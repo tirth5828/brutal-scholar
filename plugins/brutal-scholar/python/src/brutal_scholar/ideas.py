@@ -37,6 +37,7 @@ embeddings behind `similar` are computed locally and kept apart from the shared 
 """
 from __future__ import annotations
 
+import fnmatch
 import hashlib
 import os
 import re
@@ -65,7 +66,7 @@ STAGES = ("intake", "prior-work", "tournament", "forge", "lit-review", "brief")
 ORDER = {"full": STAGES, "quick": ("intake", "prior-work", "brief")}
 CAPTURE_VIA = ("chat", "shortcut", "email", "remote")
 FIELDS = ("id", "state", "mode", "created", "updated", "captured", "captured_via", "projects", "revisit",
-          "drop_reason", "stages")
+          "drop_reason", "stages", "calls")
 
 # What `idea set --state` allows. The same state again is always allowed.
 MOVES = {
@@ -83,12 +84,16 @@ ARTIFACTS = {"intake": ("intake.md",), "prior-work": ("prior-work.md",), "tourna
 SKILLS = {"intake": "brutal-scholar:idea-intake", "prior-work": "brutal-scholar:prior-work-search",
           "tournament": "brutal-scholar:idea-tournament", "forge": "brutal-scholar:question-forge",
           "lit-review": "brutal-scholar:lit-review", "brief": "brutal-scholar:idea-brief"}
-# Everything a stage may leave in the idea folder, set aside together by `idea set --redo`.
+# Everything a stage may leave in the idea folder, set aside together by `idea set --redo`: its files and
+# its working files (name patterns, matched without regard to case). The tournament's persona panel works in
+# the idea folder itself: proposals, pooled rounds, the ruling, each round's judgments, each seat's answer.
+# The forge keeps every round in forge/; prior-work and lit-review may keep working files in their folders.
 STAGE_FILES = {"intake": ("intake.md",), "prior-work": ("prior-work.md", "prior-work"),
-               "tournament": ("tournament.json", "tournament.md", "panel-round1.json", "panel-round2.json",
-                              "panel-ruling.md", "tournament"),
-               "forge": ("forge.md", "forge"), "lit-review": ("lit-review.md", "refs.bib"),
+               "tournament": ("tournament.json", "tournament.md", "tournament", "panel", "panel-*", "round-*",
+                              "seat-*", "seats"),
+               "forge": ("forge.md", "forge"), "lit-review": ("lit-review.md", "refs.bib", "lit-review"),
                "brief": ("brief.md",)}
+NEVER_SET_ASIDE = ("idea.md", "seed.md", "old")
 KNOWN_FILES = ("idea.md", "seed.md", "intake.md", "prior-work.md", "tournament.json", "tournament.md",
                "forge.md", "lit-review.md", "refs.bib", "brief.md")
 
@@ -108,6 +113,8 @@ _DATE_HEADING = re.compile(r"(?m)^## (\d{4}-\d{2}-\d{2})\s*$")
 _FRONT = re.compile(rb"\A(?:\xef\xbb\xbf)?---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)", re.S)
 _MORNING = re.compile(r"^morning-(\d{4}-\d{2}-\d{2})\.md$")
 _PROJECT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,47}$")
+_MODEL = re.compile(r"^[a-z0-9][a-z0-9._-]{0,47}$")   # a model as an agent file names it: sonnet, opus, haiku
+CALLS_MAX = 10000                                 # subagent calls one `idea calls` may add
 
 Warn = Callable[[str], None]
 
@@ -244,6 +251,11 @@ class Idea:
     def stages(self) -> dict:
         return self.meta["stages"]
 
+    @property
+    def calls(self) -> dict:
+        """{stage: {model: subagent calls}}, as `idea calls` recorded them."""
+        return self.meta["calls"]
+
     def seed_bytes(self) -> bytes:
         try:
             return (self.folder / "seed.md").read_bytes()
@@ -284,15 +296,33 @@ def _normalise(meta: dict, idea_id: str) -> dict:
         "revisit": str(m["revisit"]) if m.get("revisit") else None,
         "drop_reason": str(m["drop_reason"]) if m.get("drop_reason") else None,
         "stages": {k: str(v) for k, v in stages.items() if k in STAGES and v} if isinstance(stages, dict) else {},
+        "calls": _calls(m.get("calls")),
     }
     for k, v in m.items():                       # a field this version does not know is kept as it is
         out.setdefault(k, v)
     return out
 
 
+def _calls(value) -> dict:
+    """A {stage: {model: count}} tally from idea.md; anything else in it is dropped."""
+    out = {}
+    if not isinstance(value, dict):
+        return out
+    for stage in STAGES:
+        per = value.get(stage)
+        if not isinstance(per, dict):
+            continue
+        clean_per = {str(m): int(n) for m, n in per.items()
+                     if _MODEL.match(str(m)) and isinstance(n, int) and not isinstance(n, bool) and n > 0}
+        if clean_per:
+            out[stage] = clean_per
+    return out
+
+
 def _ordered(meta: dict) -> dict:
     out = {k: meta[k] for k in FIELDS if k in meta}
     out["stages"] = {k: meta["stages"][k] for k in STAGES if k in meta.get("stages", {})}
+    out["calls"] = {k: dict(meta["calls"][k]) for k in STAGES if k in meta.get("calls", {})}
     out.update({k: v for k, v in meta.items() if k not in out})
     return out
 
@@ -420,22 +450,77 @@ def _claim_dir(parent: Path, name: str) -> Path:
     return dest
 
 
+def stage_items(folder: Path, stage: str) -> list[Path]:
+    """The files and folders in an idea folder that belong to `stage` (STAGE_FILES), by name."""
+    try:
+        children = sorted(folder.iterdir(), key=lambda c: c.name)
+    except OSError:
+        return []
+    patterns = [p.lower() for p in STAGE_FILES[stage]]
+    return [c for c in children if c.name.lower() not in NEVER_SET_ASIDE and ".tmp" not in c.name
+            and any(fnmatch.fnmatchcase(c.name.lower(), p) for p in patterns)]
+
+
+def calls_line(calls: dict) -> str:
+    """'30 subagent calls (tournament: sonnet 24, opus 6)' for a {stage: {model: n}} tally."""
+    total = sum(n for per in calls.values() for n in per.values())
+    parts = "; ".join(f"{stage}: " + ", ".join(f"{m} {n}" for m, n in per.items())
+                      for stage, per in calls.items() if per)
+    return f"{total} subagent call{'' if total == 1 else 's'} ({parts})"
+
+
 def redo(idea: Idea, stage: str, now: datetime) -> dict:
-    """Clear a stage's checkpoint and every later one in the idea's order; their files go to old/<stamp>/."""
+    """Clear a stage's checkpoint and every later one in the idea's order. Their files and working files go to
+    old/<stamp>/; their subagent-call tallies leave idea.md's front matter (the caller notes them)."""
     order = ORDER[idea.mode]
     stages = [stage] + (list(order[order.index(stage) + 1:]) if stage in order else [])
     dest = _claim_dir(idea.folder / "old", now.astimezone().strftime("%Y%m%d-%H%M%S"))
-    moved = []
+    moved, calls = [], {}
     for name in stages:
-        for item in STAGE_FILES[name]:
-            src = idea.folder / item
-            if src.exists():
-                dest.mkdir(parents=True, exist_ok=True)
-                os.replace(src, dest / item)
-                moved.append(item)
+        for src in stage_items(idea.folder, name):
+            dest.mkdir(parents=True, exist_ok=True)
+            os.replace(src, dest / src.name)
+            moved.append(src.name)
         idea.stages.pop(name, None)
+        if idea.calls.get(name):
+            calls[name] = idea.calls.pop(name)
     return {"stages": stages, "set_aside": moved, "into": shown(dest) if moved else None,
-            "into_name": f"old/{dest.name}" if moved else None}
+            "into_name": f"old/{dest.name}" if moved else None, "calls": calls}
+
+
+def calls_total(idea: Idea) -> dict:
+    """The run's subagent calls: in all, per model and per stage."""
+    by_model: Counter = Counter()
+    by_stage = {}
+    for stage in STAGES:
+        per = idea.calls.get(stage) or {}
+        if per:
+            by_stage[stage] = sum(per.values())
+            by_model.update(per)
+    return {"calls": sum(by_stage.values()), "by_model": dict(sorted(by_model.items())), "by_stage": by_stage}
+
+
+def record_calls(idea: Idea, stage: str, count, model: str, now: datetime) -> dict:
+    """Add `count` subagent calls on `model` to the stage's tally in idea.md, with a dated note line."""
+    if stage not in STAGES:
+        raise UsageError(f"{clean(stage, 40)!r} is not a stage.", "Stages: " + ", ".join(STAGES) + ".")
+    try:
+        n = int(count)
+    except (TypeError, ValueError):
+        n = 0
+    if isinstance(count, bool) or n < 1 or n > CALLS_MAX:
+        raise UsageError(f"{clean(str(count), 20)!r} is not a number of calls.",
+                         f"Give how many subagent calls the stage made on this model, 1 to {CALLS_MAX}.")
+    name = str(model or "").strip().lower()
+    if not _MODEL.match(name):
+        raise UsageError(f"{clean(str(model), 40)!r} is not a model name.",
+                         "Give the model as the agent's file names it, such as sonnet, opus or haiku.")
+    per = idea.calls.setdefault(stage, {})
+    per[name] = per.get(name, 0) + n
+    idea.body = add_note(idea.body, now, f"{stage}: {n} subagent call{'' if n == 1 else 's'} on {name}.")
+    save(idea, now)
+    return {"id": idea.id, "stage": stage, "added": {name: n}, "stage_calls": dict(per),
+            "calls": {k: dict(v) for k, v in idea.calls.items()}, "calls_total": calls_total(idea)}
 
 
 # -- the record as an agent sees it ----------------------------------------------------------
@@ -467,6 +552,7 @@ def show(idea: Idea) -> dict:
                           "bytes": 0 if child.is_dir() else st.st_size,
                           "modified": iso(datetime.fromtimestamp(st.st_mtime, timezone.utc))})
     return {**summary(idea), **{k: v for k, v in next_info(idea).items() if k not in ("id", "state", "mode")},
+            "calls": {k: dict(v) for k, v in idea.calls.items()}, "calls_total": calls_total(idea),
             "artifacts": artifacts, "seed_path": shown(idea.folder / "seed.md"),
             "notes": clean(idea.body, 4000)}
 
@@ -705,7 +791,7 @@ def intake(paths: DataPaths, cfg, *, ref: str | None = None, text: str | None = 
         _write_bytes_atomic(folder / "seed.md", seed)
         meta = {"id": idea_id, "state": "seed", "mode": mode, "created": stamp(now), "updated": stamp(now),
                 "captured": stamp_exact(captured), "captured_via": via, "projects": [], "revisit": None,
-                "drop_reason": None, "stages": {}}
+                "drop_reason": None, "stages": {}, "calls": {}}
         write_record(folder / "idea.md", meta, add_note("", now, origin + "."))
     except BaseException:
         if moved is not None:
@@ -811,6 +897,8 @@ def set_fields(paths: DataPaths, idea: Idea, *, state=None, revisit=None, reason
         redone.append(done)
         kept = (f"set aside {', '.join(done['set_aside'])} in {done['into_name']}." if done["set_aside"]
                 else "no files to set aside.")
+        if done["calls"]:
+            kept += f" The cleared stages had used {calls_line(done['calls'])}."
         lines.append(f"redo from {stage}: {kept}")
     if note is not None:
         lines.append(note.strip())

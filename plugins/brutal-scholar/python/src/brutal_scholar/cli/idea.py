@@ -1,4 +1,4 @@
-"""idea capture | inbox | intake | list | show | set | stage | next | similar | vocab | queue | morning.
+"""idea capture | inbox | intake | list | show | set | stage | calls | next | similar | vocab | queue | morning.
 WORKSTREAM E owns this file. Ideas never leave the machine (ADR 0003): no action here makes a request.
 
     idea capture <text|-> [--via chat|shortcut|email|remote]   one file in inbox/
@@ -10,7 +10,10 @@ WORKSTREAM E owns this file. Ideas never leave the machine (ADR 0003): no action
     idea show <id>                             meta, the next stage and the artifacts present
     idea set <id> [--state S] [--revisit DATE] [--reason TEXT] [--project SLUG] [--mode full|quick]
                   [--note TEXT] [--redo STAGE ...]
+                                               --redo sets the stage's files and working files aside in old/
     idea stage <id> <stage> --done             checkpoint (the stage's file must be written)
+    idea calls <id> <stage> <count> --model M  add subagent calls a stage made, per model, to idea.md;
+                                               `idea show` gives the tally and the run's total
     idea next <id>                             the next stage to run, or none
     idea similar <id|-> [-k N]                 old ideas close to this one, dropped ones included, and
                                                seeds still waiting in the inbox or the drop folder
@@ -59,6 +62,12 @@ def register(sub, common):
     sg.add_argument("id")
     sg.add_argument("stage", choices=STAGES)
     sg.add_argument("--done", action="store_true", required=True)
+    ca = s.add_parser("calls", parents=[common],
+                      help="record subagent calls a stage made, on one model (adds to the stage's tally in idea.md)")
+    ca.add_argument("id")
+    ca.add_argument("stage", choices=STAGES)
+    ca.add_argument("count", help="how many subagent calls, 1 or more")
+    ca.add_argument("--model", required=True, help="the model they ran on, as the agent file names it (sonnet, opus)")
     nx = s.add_parser("next", parents=[common], help="the next stage to run")
     nx.add_argument("id")
     si = s.add_parser("similar", parents=[common],
@@ -133,6 +142,9 @@ def run(args, ctx):
 
     if action == "stage":
         return ideas.checkpoint(paths, ideas.load(paths, args.id), args.stage, now, ctx.warn)
+
+    if action == "calls":
+        return ideas.record_calls(ideas.load(paths, args.id), args.stage, args.count, args.model, now)
 
     if action == "next":
         return ideas.next_info(ideas.load(paths, args.id))
