@@ -220,3 +220,14 @@ def test_in_library_is_null_on_a_fresh_data_folder(cli, use):
     use(replay())
     code, out = cli("sources", "search", TOPIC, "-k", "5", *THREE)
     assert code == 0 and all(r["in_library"] is None for r in out["data"]["results"])
+
+
+def test_the_four_default_sources_answer_and_core_joins_by_its_arxiv_copy(cli, use):
+    transport = use(replay())
+    code, out = cli("sources", "search", TOPIC, "-k", "5")
+    assert code == 0 and [s["status"] for s in out["data"]["searched"]] == ["ok"] * 4
+    corrective = next(r for r in out["data"]["results"] if r["title"] == "Corrective Retrieval Augmented Generation")
+    assert corrective["sources"] == ["openalex", "core"] and corrective["ids"]["arxiv"] == "2401.15884"
+    dynamic = [r for r in out["data"]["results"] if r["title"] == "Dynamic Retrieval-Augmented Generation"]
+    assert len(dynamic) == 1                                     # CORE's two copies are one work
+    assert len(transport.requests) == 4

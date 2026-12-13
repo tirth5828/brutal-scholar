@@ -209,3 +209,18 @@ def test_arxiv_topic_words_drop_operators_and_cap_the_count():
     assert topic_words("the AND or NOT andnot method for graphs") == ["method", "graphs"]
     assert len(topic_words("a b c d e f g h i j k")) == 6
     assert topic_words('"quoted" (brackets) [x]') == ["quoted", "brackets", "x"]
+
+
+def test_core_search_on_its_recorded_answer():
+    transport = replay()
+    lookup = CoreClient(transport).search(TOPIC, 5)
+    assert lookup.status == "ok" and len(lookup.works) == 5
+    assert transport.requests[0] == {"url": "https://api.core.ac.uk/v3/search/works?q=retrieval%20augmented%20generation"
+                                            "&limit=5", "accept": "application/json", "purpose": "core: search"}
+    first = lookup.works[0]
+    assert first.title.startswith("Advancing Retrosynthesis") and first.ids.doi == "10.1609/aaai.v39i19.34203"
+    assert first.oa is None                                      # CORE gave no download link for it
+    dynamic = lookup.works[1]
+    assert dynamic.ids.arxiv == "2312.08976" and dynamic.oa.url == "https://core.ac.uk/download/615376679.pdf"
+    assert lookup.works[4].ids.arxiv == "2401.15884"             # named only as oai:arxiv.org:2401.15884
+    assert all(w.abstract for w in lookup.works)

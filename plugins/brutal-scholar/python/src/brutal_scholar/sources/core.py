@@ -37,6 +37,18 @@ def _identifier(hit: dict, kind: str) -> str | None:
     return None
 
 
+def _arxiv_from_oai(hit: dict) -> str | None:
+    """CORE often names an arXiv copy only by its OAI identifier, "oai:arxiv.org:2312.08976"."""
+    for ident in hit.get("identifiers") or []:
+        value = str(ident.get("identifier") or "") if isinstance(ident, dict) else ""
+        if value.lower().startswith("oai:arxiv.org:"):
+            return value.split(":", 2)[2]
+    for value in hit.get("oaiIds") or []:
+        if str(value).lower().startswith("oai:arxiv.org:"):
+            return str(value).split(":", 2)[2]
+    return None
+
+
 def parse_hit(hit: dict) -> Work | None:
     """One search hit as a Work. The full text is dropped."""
     if not isinstance(hit, dict) or not squash(hit.get("title")):
@@ -49,7 +61,7 @@ def parse_hit(hit: dict) -> Work | None:
     journals = [j for j in hit.get("journals") or [] if isinstance(j, dict) and squash(j.get("title"))]
     venue = squash(journals[0]["title"]) if journals else None
     ids = normalise_ids(Ids(doi=hit.get("doi") or _identifier(hit, "DOI"),
-                            arxiv=hit.get("arxivId") or _identifier(hit, "ARXIV_ID")))
+                            arxiv=hit.get("arxivId") or _identifier(hit, "ARXIV_ID") or _arxiv_from_oai(hit)))
     download = squash(hit.get("downloadUrl")) or None
     oa = OpenAccess(is_oa=True, license=None, url=download) if download else None
     return Work(source=CORE, title=squash(hit.get("title")), authors=authors,
