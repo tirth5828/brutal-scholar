@@ -1,6 +1,7 @@
 """OpenAlex: a work by DOI or by OpenAlex ID, title and topic search, references and citing works.
 
-WORKSTREAM C owns this file; workstream A added `topic_search`, `references` and `citing`.
+WORKSTREAM C owns this file; workstream A added `topic_search`, `references` and `citing`;
+workstream K1 added `referenced_works` (the reference lists of up to 50 works in one request).
 
 No key and no email are sent, so requests draw on the small daily budget every
 anonymous IP gets. ID and DOI lookups are free; a search costs $0.001 and a filter
@@ -17,6 +18,7 @@ from ..model import Author, Ids, OpenAccess
 from . import OPENALEX, Lookup, Work, answer, budget_left, query_words, squash
 
 BASE = "https://api.openalex.org"
+BATCH_MAX = 50                  # works per `openalex_id:W1|W2|...` filter query (referenced_works)
 # Only the fields that are read: a full work record is many times larger.
 SELECT = ("id,doi,title,publication_year,type,ids,authorships,primary_location,best_oa_location,locations,"
           "open_access,abstract_inverted_index,cited_by_count")
@@ -167,6 +169,39 @@ class OpenAlexClient:
             return Lookup("deferred", reason="budget spent for today", source=OPENALEX)
         return self._list(f"{BASE}/works?filter={name}:{m.group(1).upper()}&sort=cited_by_count:desc"
                           f"&per_page={_page(per_page)}&select={SELECT}", purpose)
+
+    # -- the reference lists of several works at once (workstream K1) -----------
+    def referenced_works(self, work_ids) -> Lookup:
+        """Each work's own `referenced_works`, for up to BATCH_MAX works in one filter query.
+
+        Each Work carries only its OpenAlex ID and `extra["referenced_works"]` (OpenAlex IDs).
+        Costs one filter query: deferred without a request when the day's budget is spent.
+        """
+        ids = list(dict.fromkeys(m.group(1).upper() for m in (_WORK_ID.search(str(w or "").strip()) for w in work_ids)
+                                 if m))
+        if not ids or len(ids) > BATCH_MAX:
+            return Lookup("error", reason=f"give 1 to {BATCH_MAX} OpenAlex work IDs", source=OPENALEX)
+        left = self.searches_left()
+        if left is not None and left <= 0:
+            return Lookup("deferred", reason="budget spent for today", source=OPENALEX)
+        url = f"{BASE}/works?filter=openalex_id:{'|'.join(ids)}&select=id,referenced_works&per_page={BATCH_MAX}"
+        response = self.transport.get(url, accept="application/json", purpose="openalex: reference lists")
+        bad = answer(response, OPENALEX)
+        if bad is not None:
+            return bad
+        data = response.json()
+        if not isinstance(data, dict) or not isinstance(data.get("results"), list):
+            return Lookup("deferred", reason="unexpected answer", source=OPENALEX)
+        works = []
+        for r in data["results"]:
+            m = _WORK_ID.search(str((r or {}).get("id") or "")) if isinstance(r, dict) else None
+            if not m:
+                continue
+            cited = [c.group(1).upper() for c in (_WORK_ID.search(str(x)) for x in (r.get("referenced_works") or [])
+                                                  if isinstance(x, str)) if c]
+            works.append(Work(source=OPENALEX, ids=Ids(openalex=m.group(1).upper()),
+                              extra={"referenced_works": cited}))
+        return Lookup("ok" if works else "not_found", works, source=OPENALEX, from_cache=response.from_cache)
 
     def _list(self, url: str, purpose: str) -> Lookup:
         response = self.transport.get(url, accept="application/json", purpose=purpose)
