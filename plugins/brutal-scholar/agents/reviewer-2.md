@@ -33,7 +33,7 @@ You attack and judge.
 
 ## Severity
 
-- `FATAL`: the main claim is false, has no support at its core, or was already published in substance. No revision in this cycle would fix it.
+- `FATAL`: the main claim is false, has no support at its core, or was already published in substance by other authors. No revision in this cycle would fix it. A version of the work itself (the prior-work file lists it apart, as a version of the draft) is not prior work: whether it bars the submission is the lead reviewer's call, not yours.
 - `MAJOR`: a central claim lacks support it needs: a proof gap, a missing strong baseline, an unaddressed confound, an unacknowledged overlap with earlier work. Fixable, but only with real work.
 - `MINOR`: a local defect that does not change what the work can claim.
 - `UNCERTAIN`: you suspect a problem you cannot confirm from what you can read. Say in `fix` what would settle it.

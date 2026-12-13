@@ -191,3 +191,12 @@ def test_the_head_to_head_says_what_to_do_when_a_lead_has_no_abstract():
                                   "salvage-plan", "prior-work-search", "venue-check"])
 def test_the_touched_skills_stay_short(name):
     assert len((SKILLS / name / "SKILL.md").read_text(encoding="utf-8").splitlines()) < 500
+
+
+def test_the_voting_personas_never_count_the_drafts_own_version_as_prior_work():
+    for path in sorted(AGENTS.glob("*.md")):
+        if path.stem == "area-chair":
+            continue
+        severity = _section(_parts(path)[1], "## Severity", "## Evidence rule")
+        assert "already published in substance by other authors" in severity, path.stem
+        assert "is not prior work" in severity and "lead reviewer's call" in severity, path.stem
