@@ -22,7 +22,11 @@ def healthy(tmp_path, **over) -> Probes:
     """Probes for a machine where everything is in place."""
     data = tmp_path / "data"
     data.mkdir(exist_ok=True)
+    if not (data / "config.json").exists():
+        (data / "config.json").write_text('{"schema": 1}', encoding="utf-8")     # what `config init` leaves
     base = dict(
+        personas=lambda paths, cfg: {"origin": "plugin", "folder": "agents", "builtins": 9, "custom": 0,
+                                     "invalid": [], "problems": []},
         platform="win32",
         python_version=lambda: (3, 12, 8),
         import_version=lambda module, dist: "1.2.3",
@@ -66,7 +70,10 @@ def test_a_healthy_machine_passes_everything(tmp_path):
                      "lib-beautifulsoup4", "lib-rapidfuzz", "uv", "git", "command", "installed-version",
                      "data-folder", "data-folder-writable", "data-folder-synced", "data-folder-in-repo",
                      "disk-space", "long-paths", "embedding-model", "index", "key-variables",
-                     "anthropic-api-key", "harness"):
+                     "anthropic-api-key", "harness",
+                     # the data folder's records (workstream J)
+                     "config", "personas", "watch-list", "venue-cache", "deadlines", "drop-folder", "inbox",
+                     "idea-queue", "board", "outbound-log"):
         assert expected in checks
     assert len(checks) == len(result["checks"]), "check ids are unique"
     json.dumps(result)
@@ -431,9 +438,24 @@ def test_claude_code_is_the_full_edition(tmp_path, names):
 
 
 def test_anything_else_is_the_lite_edition(tmp_path):
-    result, checks = run(tmp_path, environ_names=lambda: ["PATH", "CLAUDE_CONFIG_DIR_IS_NOT_A_SESSION", "CURSOR_X"])
+    result, checks = run(tmp_path, environ_names=lambda: ["PATH", "CLAUDE_CONFIG_DIR_IS_NOT_A_SESSION", "TERM"])
     assert result["harness"] == "other" and result["edition"] == "lite edition"
     assert "lite edition" in checks["harness"]["detail"] and checks["harness"]["status"] == "pass"
+
+
+@pytest.mark.parametrize("names,harness,label", [(["CURSOR_TRACE_ID", "PATH"], "cursor", "Cursor"),
+                                                 (["CODEX_SANDBOX", "PATH"], "codex", "Codex")])
+def test_cursor_and_codex_are_named_and_get_the_lite_edition(tmp_path, names, harness, label):
+    result, checks = run(tmp_path, environ_names=lambda: names)
+    assert result["harness"] == harness and result["edition"] == "lite edition"
+    detail = checks["harness"]["detail"]
+    assert label in detail and "lite edition" in detail
+    assert "library search, a single-agent review and the submission checklist" in detail.lower()
+
+
+def test_claude_code_wins_when_another_harness_left_its_names(tmp_path):
+    result, _ = run(tmp_path, environ_names=lambda: ["CURSOR_TRACE_ID", "CLAUDECODE"])
+    assert result["harness"] == "claude-code" and result["edition"] == "full edition"
 
 
 # -- the command -------------------------------------------------------------------------------
