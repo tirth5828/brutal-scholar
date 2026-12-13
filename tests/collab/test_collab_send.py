@@ -227,11 +227,39 @@ def test_named_and_bare_addresses_are_accepted():
     assert "3 recipients: Ada Lovelace <ada@lab.org>, \"Bo B.\" <bo@lab.org>, c.d+tag@sub.uni.edu" in text
 
 
-@pytest.mark.parametrize("body", ["Hi\x1b[2Jthere", "Hi ‮ereht", "Hi there"])
+@pytest.mark.parametrize("body", [
+    "Hi Ada,\nthe numbers are in.\U000E0041\U000E0042",     # Unicode tag characters: invisible, read by machines
+    "Hi​there",                                     # zero-width space
+    "Hi ‮ereht",                                    # right-to-left override
+    "Hi  there",                                   # private use
+    "Hi \U000E0FFF there",                               # unassigned
+    "Hi⁠there", "Hi﻿there", "Hi­there",   # word joiner, BOM inside, soft hyphen
+    "Hi\x1b[2Jthere", "Hi\x0bthere",                     # other control characters
+    "Hi there", "Hi there",                    # paragraph and line separators
+])
 def test_a_body_may_break_lines_but_hides_nothing(body):
     with pytest.raises(collab.SendRefused) as exc:
         collab.render_card({**_GOOD, "body": body})
     assert exc.value.code == "UNSAFE_TEXT" and "`body`" in exc.value.message
+    assert "Remove hidden characters from the draft and show it again" in exc.value.fix
+
+
+def test_a_hidden_character_is_named_with_its_place():
+    body = "x" * 511 + "\U000E0041"
+    with pytest.raises(collab.SendRefused) as exc:
+        collab.render_card({**_GOOD, "body": body})
+    assert "U+E0041 TAG LATIN CAPITAL LETTER A at character 512" in exc.value.message
+    with pytest.raises(collab.SendRefused) as exc:
+        collab.render_card({**_GOOD, "subject": "Re: hi\nTo: boss@lab.org"})
+    assert "line break: U+000A LINE FEED at character 7" in exc.value.message
+
+
+def test_a_body_with_emoji_joiners_accents_and_crlf_is_accepted():
+    body = "Grüße, Zoë — café \U0001F469‍\U0001F52C \U0001F44D\U0001F3FD\r\n" \
+           "می‌خواهم\r\n\tindented"
+    text = collab.render_card({**_GOOD, "body": body})
+    assert "\U0001F469‍\U0001F52C" in text and "‌" in text and "\r" not in text
+    assert collab.content_hash(text) == collab.content_hash(text.replace("\n", "\r\n"))
 
 
 def test_a_body_cannot_pose_as_headers():

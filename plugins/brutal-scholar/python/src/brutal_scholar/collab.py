@@ -40,10 +40,15 @@ _THREAD = re.compile(r"^[A-Za-z0-9_.:@=+-]{1,200}$")
 _ADDR = r"[^\s@<>,;\"()\[\]\\]+@[^\s@<>,;\"()\[\]\\]+\.[^\s@<>,;\"()\[\]\\]+"
 _EMAIL = re.compile(rf"^{_ADDR}$")
 _NAMED = re.compile(rf"^[^<>@,;]+?\s*<{_ADDR}>$")
-# Characters that would let a field show one thing and send another: control characters (line breaks
-# included), format characters (zero-width, bidi overrides and isolates), line and paragraph separators.
-_HIDDEN_CATEGORIES = ("Cc", "Cf", "Cs", "Zl", "Zp")
-_BIDI = re.compile("[‪-‮⁦-⁩]")
+# Characters that would let the card show one thing while another is sent: control characters (line
+# breaks included), format characters (zero-width, bidi overrides and isolates, the tag block U+E0000 to
+# U+E007F), private-use and unassigned code points, surrogates, and line and paragraph separators.
+_HIDDEN_CATEGORIES = ("Cc", "Cf", "Co", "Cn", "Cs", "Zl", "Zp")
+# A body may also hold line breaks, tabs, and the two joiners some scripts and emoji sequences need.
+_BODY_ALLOWED = {"\n", "\t", "\u200c", "\u200d"}
+_CONTROL_NAMES = {"\n": "LINE FEED", "\r": "CARRIAGE RETURN", "\t": "CHARACTER TABULATION"}
+_CATEGORY_NAMES = {"Cc": "control character", "Co": "private-use character", "Cn": "unassigned code point",
+                   "Cs": "surrogate"}
 
 # Fields a send record may carry. Anything else (a body, a snippet) is not logged.
 _SEND_FIELDS = ("kind", "account", "to", "cc", "bcc", "subject", "content_sha256", "confirmed",
@@ -128,37 +133,41 @@ def _refuse(code: str, message: str, fix: str):
     raise SendRefused(message, fix, code=code)
 
 
-def _hidden(text: str, newlines: bool = False) -> str | None:
-    """The first character that would make a text show one thing and send another, or None.
+def _hidden(text: str, body: bool = False) -> tuple[int, str] | None:
+    """(position from 1, character) of the first character the researcher would not see as sent, or None.
 
-    A header field allows none of them. A body allows line breaks and tabs, and the joiners some
-    scripts and emoji need, but no other control character, no bidi override or isolate and no
-    line or paragraph separator.
+    A header allows none of them. A body allows line breaks, tabs, ZWNJ and ZWJ, and nothing else from
+    the hidden categories or `safety._INVISIBLE`.
     """
-    for ch in text:
-        if newlines:
-            if ch in "\n\t":
-                continue
-            if _BIDI.match(ch) or unicodedata.category(ch) in ("Cc", "Cs", "Zl", "Zp"):
-                return ch
-        elif unicodedata.category(ch) in _HIDDEN_CATEGORIES or _INVISIBLE.match(ch):
-            return ch
+    for pos, ch in enumerate(text, 1):
+        if body and ch in _BODY_ALLOWED:
+            continue
+        if unicodedata.category(ch) in _HIDDEN_CATEGORIES or _INVISIBLE.match(ch):
+            return pos, ch
     return None
 
 
-def _refuse_hidden(field: str, ch: str, header: bool = True):
-    what = "a line break" if ch in "\r\n" else f"a hidden or control character (U+{ord(ch):04X})"
-    _refuse("UNSAFE_TEXT", f"`{field}` contains {what}.",
+def _describe(pos: int, ch: str) -> str:
+    """e.g. "U+E0041 TAG LATIN CAPITAL LETTER A at character 512"."""
+    name = _CONTROL_NAMES.get(ch) or unicodedata.name(ch, "") or _CATEGORY_NAMES.get(unicodedata.category(ch), "")
+    return f"U+{ord(ch):04X}{(' ' + name) if name else ''} at character {pos}"
+
+
+def _refuse_hidden(field: str, found: tuple[int, str], header: bool = True):
+    pos, ch = found
+    what = "a line break" if header and ch in "\r\n" else "a hidden character"
+    _refuse("UNSAFE_TEXT", f"`{field}` contains {what}: {_describe(pos, ch)}.",
             ("Each header is one visible line. " if header else "")
-            + "Remove the character, build the card again, show it and ask again. Never strip it quietly.")
+            + "Remove hidden characters from the draft and show it again. Never strip them quietly: "
+              "the card must show exactly what is sent.")
 
 
 def _one_line(value, field: str) -> str:
     """A header value: one visible line, checked before anything is trimmed."""
     text = "" if value is None else str(value)
-    ch = _hidden(text)
-    if ch is not None:
-        _refuse_hidden(field, ch)
+    found = _hidden(text)
+    if found is not None:
+        _refuse_hidden(field, found)
     return text.strip()
 
 
@@ -245,9 +254,9 @@ def message_fields(message: dict) -> dict:
         _refuse("BAD_SEND_RECORD", "The message is not a JSON object.", "Pass one JSON object, as the skill shows.")
     kind = _check_kind(message.get("kind"))
     body = normalize_text(message.get("body") or "")
-    ch = _hidden(body, newlines=True)
-    if ch is not None:
-        _refuse_hidden("body", ch, header=False)
+    found = _hidden(body, body=True)
+    if found is not None:
+        _refuse_hidden("body", found, header=False)
     m = {"kind": kind, "account": _require_account(message.get("account")),
          "to": _addresses(message.get("to"), "to"), "cc": _addresses(message.get("cc"), "cc"),
          "bcc": _addresses(message.get("bcc"), "bcc"), "subject": _one_line(message.get("subject"), "subject"),
