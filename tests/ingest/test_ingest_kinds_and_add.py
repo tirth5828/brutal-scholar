@@ -372,6 +372,21 @@ def test_add_resolves_from_a_local_bib_file(cli, paths, tmp_path, library):
     assert e["title_source"] == "local-bib" and e["resolve_state"] == "deferred"     # the online lookup is still owed
 
 
+def test_ingest_names_the_folder_from_a_local_bib_record(root, paths, tmp_path, library, probes):
+    """Ordinary ingest resolves before the entry is stored, so the folder is named from the record found
+    (year and first author included), not from page 1. Offline, with no source, page 1 names it."""
+    bib = tmp_path / "refs.bib"
+    bib.write_text('@article{w19,\n  title = "Tracking Zebra Migration with Low-Cost Collars",\n'
+                   '  author = "Writer, Ada and Author, Bo",\n  year = "2019",\n  doi = "10.1234/zebra.2019",\n}\n',
+                   encoding="utf-8")
+    make_paper(root / "zebra.pdf", doi="10.1234/zebra.2019", **PAPERS["zebra"])
+    make_paper(root / "quantum.pdf", **PAPERS["quantum"])
+    ingest(paths, [root], offline=True, config=Config(bib_files=[str(bib)]), sync_index=False)
+    slugs = {e.title.split()[0]: (e.slug, e.title_source) for e in library()}
+    assert slugs == {"Tracking": ("2019-writer-tracking-zebra-migration-with-low", "local-bib"),
+                     "Error": ("example-error-mitigation-for-shallow-quantum", "pdf-largest-font")}
+
+
 def test_add_looks_up_online_when_allowed(cli, library, fake_resolver, sources):
     code, out = cli("add", "10.1145/3292500.3330701", "--no-index")
     e = out["data"]["entry"]
