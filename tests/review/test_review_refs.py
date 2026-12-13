@@ -397,3 +397,44 @@ def test_a_doi_is_asked_at_crossref_and_openalex_only_when_crossref_does_not_hav
     ref = data["references"][0]
     assert ref["status"] == "verified" and [c["source"] for c in ref["checked"]] == ["crossref"]
     assert not any("openalex" in q["url"] for q in replay.requests)
+
+
+# --------------------------------------------------------------------------- crafted reference sections
+
+
+def _timed(pages) -> float:
+    import time
+    start = time.perf_counter()
+    refs_from_pdf(pages)
+    return time.perf_counter() - start
+
+
+CRAFTED = {
+    "arxiv-words": lambda: "arxiv " * 50000,                          # 300 KB of the identifier's lead word
+    "preprint-words": lambda: "arXiv " + "preprint " * 25000,         # optional words with no ID after them
+    "spaces-and-commas": lambda: "arXiv " + "preprint  , " * 20000 + "arXiv .",
+    "one-word-a-line": lambda: "arxiv\n" * 40000,
+    "initials": lambda: "A. B. " * 35000,                             # full stops, all after initials
+    "lines-that-end": lambda: ("Ab. " * 30 + "\n") * 1600,            # every line can end a reference
+    "mid-line-labels": lambda: "[1] " + "".join(f"Author. Title. [{n}] " for n in range(2, 12000)),
+    "hyphen-joins": lambda: "Jane Doe. 2020. " + "x-\n" * 60000,
+    "padded-heading": lambda: "References" + " " * 100000 + ":" + " " * 100000 + "x",
+}
+
+
+@pytest.mark.parametrize("name", list(CRAFTED))
+def test_a_crafted_reference_section_is_parsed_in_under_two_seconds(name):
+    section = CRAFTED[name]()
+    assert len(section) >= 150_000
+    assert _timed(["References\n" + section]) < 2.0
+
+
+def test_one_huge_reference_full_of_initials_is_parsed_in_under_two_seconds():
+    reference = "J. " * 20000 + "K. Smith. 2020. " + "A. B. C. " * 10000      # about 160 KB, one reference
+    assert _timed(["References\n" + reference]) < 2.0
+    assert _timed(["References\n" + reference.replace(" ", "\n")]) < 2.0       # and as one word a line
+    import time
+    start = time.perf_counter()
+    title, families, year = integrity._guess(reference)
+    assert time.perf_counter() - start < 2.0
+    assert len(title) <= 300 and year is None              # the year lies 60 KB in, past what one reference may be

@@ -615,11 +615,19 @@ _YEAR = re.compile(r"(?<![\w.])(1[89]\d{2}|20\d{2})[a-z]?(?!\w|\.\d)")
 _YEAR_TOKEN = re.compile(r"^\(?(?:1[89]|20)\d{2}[a-z]?\)?[.,:;]?$")
 # An arXiv ID however a reference list writes it: "arXiv:2310.12345", "arXiv preprint arXiv:2310.12345",
 # "ArXiv preprint, abs/2310.12345", "CoRR abs/2310.12345", "arxiv.org/abs/2310.12345v2", "10.48550/arXiv.2310.12345".
-_ARXIV_ANY = re.compile(r"(?:\barxiv(?:\.org/(?:abs|pdf)/|\s*(?:preprints?|e-?prints?|technical\s+report)?\s*[,:.]?\s*"
-                        r"(?:arxiv\s*[:.]?\s*)?(?:abs/)?)|\bcorr\b[\s,:]*(?:abs/)?|\babs/)"
+# No two whitespace quantifiers stand next to each other (each optional word takes its own trailing
+# whitespace), so a crafted run of "arxiv preprint preprint ..." cannot make it backtrack.
+_ARXIV_ANY = re.compile(r"(?:\barxiv(?:\.org/(?:abs|pdf)/|\s*(?:(?:preprints?|e-?prints?|technical\s+report)\s*)?"
+                        r"(?:[,:.]\s*)?(?:arxiv\s*(?:[:.]\s*)?)?(?:abs/)?)|\bcorr\b[\s,:]*(?:abs/)?|\babs/)"
                         r"(\d{4}\.\d{4,5}|[a-z][a-z-]*(?:\.[a-z]{2})?/\d{7})(?!\d)", re.I)
 _ARXIV_DOI = re.compile(r"^10\.48550/arxiv\.(.+?)(?:v\d+)?$", re.I)
 _DOI_ANY = re.compile(r"\b(10\.\d{4,9}/[^\s\"<>{},]+)", re.I)
+SCAN_MAX = 2000                  # the most of one reference's text an identifier pattern reads
+
+
+def _scannable(text: str | None) -> str:
+    """Text for the identifier patterns: whitespace collapsed, at most SCAN_MAX characters."""
+    return re.sub(r"\s+", " ", text or "")[:SCAN_MAX]
 _WEBBY = re.compile(r"github\.com|gitlab\.com|huggingface\.co/(?!papers)|\baccessed\b|\bretrieved\b|\bsoftware\b|"
                     r"\bonline\]|\bweb page\b|\bblog\b", re.I)
 
@@ -667,8 +675,8 @@ def refs_from_bib(bib_paths: list[str], cited: list[str]) -> list[Ref]:
                                    or re.fullmatch(r"\d{4}\.\d{4,5}(v\d+)?", eprint)):
                         arxiv = re.sub(r"v\d+$", "", eprint)
                     if not arxiv:
-                        m = _ARXIV_ANY.search(" ".join(f.get(x, "") for x in ("url", "journal", "volume", "note",
-                                                                                "howpublished", "booktitle")))
+                        m = _ARXIV_ANY.search(_scannable(" ".join(f.get(x, "") for x in (
+                            "url", "journal", "volume", "note", "howpublished", "booktitle"))))
                         arxiv = m.group(1) if m else None
                     venue = clean_tex(f.get("booktitle") or f.get("journal") or f.get("journaltitle")
                                       or f.get("publisher") or f.get("howpublished") or "")
@@ -723,8 +731,8 @@ def refs_from_bbl(path: str) -> list[Ref]:
         authors_txt = blocks[0] if blocks else ""
         title = blocks[1].rstrip(".") if len(blocks) > 1 else ""
         authors = [a.strip() for a in re.split(r",\s*(?:and\s+)?|\s+and\s+", authors_txt.rstrip(".")) if a.strip()]
-        doi = _DOI_ANY.search(m.group(2))
-        arx = _ARXIV_ANY.search(raw)
+        doi = _DOI_ANY.search(_scannable(m.group(2)))
+        arx = _ARXIV_ANY.search(_scannable(raw))
         refs.append(Ref(n=len(refs) + 1, key=m.group(1).strip(), title=title, authors=authors[:20],
                         year=_year(" ".join(blocks[2:]) or raw), venue=" ".join(blocks[2:])[:200],
                         doi=normalise_doi(doi.group(1).rstrip(".")) if doi else None,
@@ -733,7 +741,7 @@ def refs_from_bbl(path: str) -> list[Ref]:
 
 
 _REF_HEAD = re.compile(r"^\s*(?:\d{1,2}\.?\s*|[IVX]{1,4}\.?\s*)?(?:references|bibliography|literature cited|works cited|"
-                       r"references and notes)\s*:?\s*$", re.I)
+                       r"references and notes)\s*(?::\s*)?$", re.I)
 _REF_STOP = re.compile(r"^\s*(?:appendix|appendices|supplementary material|supplemental material|checklist|"
                        r"neurips paper checklist)\b", re.I)
 # An appendix heading such as "A Proofs" or "B Additional Experiments" ends the list too (case-sensitive,
@@ -745,6 +753,7 @@ _NUM_DOT = re.compile(r"^\s*(\d{1,3})\.\s+(?=[A-Z\u00C0-\u024F])")
 _NUMBER_GAP = 10                 # a numbered list may skip this many labels pypdf lost, and still follow on
 _LOOKAHEAD_LINES = 12            # an author list can run over many lines before its year
 _LOOKAHEAD_CHARS = 1200
+RAW_MAX = 2000                   # one reference's text is cut here: nothing real is longer
 
 # Words that join names, or are part of one: never a reason to say a run of words is not a list of names.
 _NAME_GLUE = frozenset("and & et al others van von de der den del della dei di da du le la los las dos das do y "
@@ -755,29 +764,35 @@ _NOT_A_NAME = frozenset("in proc proceedings advances journal transactions arxiv
 _VENUE_START = re.compile(r"^(?:In\s|In:|Proc\.?\s|Proceedings\b|Advances\s+in\b|[Aa]r[Xx]iv\b|Journal\s+of\b|CoRR\b|"
                           r"Transactions\b)")
 _INITIAL_END = re.compile(r"(?:^|[\s\-.(])[A-Z\u00C0-\u024F]$")
+_INNER_LABEL = re.compile(r"(?:^|\s)\[(\d{1,4})\]\s+(?=\S)")
 _FULL_STOP = re.compile(r"\.(?=\s|$)")
 _YEAR_NEXT = re.compile(r"\s*\(?(?:1[89]|20)\d{2}[a-z]?\)?(?:[.,:;]|\s|$)")
 _YEAR_LAST = re.compile(r"[,(]\s*(?:1[89]|20)\d{2}[a-z]?\)?$")
 
 
-def _join_lines(parts: list[str]) -> str:
-    """Lines as one text; a word broken at a line end ("Pik-" + "tus") is put back together."""
-    out = ""
+def _join_lines(parts: list[str], limit: int = RAW_MAX) -> str:
+    """Lines as one text of at most `limit` characters; a word broken at a line end ("Pik-" + "tus") is put
+    back together."""
+    out: list[str] = []
+    size = 0
     for p in parts:
-        if out.endswith("-") and p[:1].islower():
-            out = out[:-1] + p
+        if size >= limit:
+            break
+        p = p[:limit]
+        if out and out[-1].endswith("-") and p[:1].islower():
+            out[-1] = out[-1][:-1] + p
         else:
-            out = f"{out} {p}" if out else p
-    return out
+            out.append(p)
+        size += len(p) + 1
+    return " ".join(out)[:limit]
 
 
 def _lead(text: str) -> tuple[str, str] | None:
     """(the first sentence, the rest): up to the first full stop that is not an initial's ("Jack W. Rae")."""
     for m in _FULL_STOP.finditer(text):
-        head = text[:m.start()]
-        if _INITIAL_END.search(head):
+        if _INITIAL_END.search(text, max(0, m.start() - 3), m.start()):     # only the letters before this stop
             continue
-        return head, text[m.end():]
+        return text[:m.start()], text[m.end():]
     return None
 
 
@@ -827,7 +842,7 @@ def _names_first_start(text: str) -> bool:
 
 def _can_end(line: str) -> bool:
     """Can a reference end with this line? (A full stop that is not an initial's, a bracket, a URL or DOI.)"""
-    s = line.rstrip()
+    s = line.rstrip()[-300:]                             # only its end matters
     if re.search(r"(?:https?://|doi\.org/|\b10\.\d{4,9}/)\S+$", s):
         return True
     if not re.search(r"[.?!)\]]$", s):
@@ -854,12 +869,14 @@ def _split_numbered(lines: list[str], rx) -> list[str]:
             cur, last, line = [], n, line[m.end():]
         elif not cur:
             continue
-        while rx is _NUM_BRACKET:
-            inner = re.search(rf"(?:^|\s)\[{last + 1}\]\s+(?=\S)", line)
-            if not inner:
-                break
-            entries.append(_join_lines(cur + [line[:inner.start()]]))
-            cur, last, line = [], last + 1, line[inner.end():]
+        if rx is _NUM_BRACKET:
+            pos = 0
+            for inner in _INNER_LABEL.finditer(line):        # one pass over the line, whatever its length
+                if inner.start() < pos or int(inner.group(1)) != last + 1:
+                    continue
+                entries.append(_join_lines(cur + [line[pos:inner.start()]]))
+                cur, last, pos = [], last + 1, inner.end()
+            line = line[pos:]
         cur.append(line)
     if cur:
         entries.append(_join_lines(cur))
@@ -876,7 +893,7 @@ def _split_by_authors(lines: list[str]) -> list[str]:
     is joined to the entry after it (the title line of the same reference had looked like names).
     """
     def ahead(i: int) -> str:
-        return _join_lines(lines[i:i + _LOOKAHEAD_LINES])[:_LOOKAHEAD_CHARS]
+        return re.sub(r"\s+", " ", _join_lines(lines[i:i + _LOOKAHEAD_LINES], _LOOKAHEAD_CHARS))
 
     candidates = [i for i in range(1, len(lines)) if _can_end(lines[i - 1])]
     author_year = [i for i in candidates if _author_year_start(ahead(i))]
@@ -890,9 +907,11 @@ def _split_by_authors(lines: list[str]) -> list[str]:
     merged: list[str] = []
     carry = ""
     for e in entries:
-        e = f"{carry} {e}".strip() if carry else e
+        e = f"{carry} {e}".strip()[:RAW_MAX] if carry else e
         carry = ""
-        if _year(e) is None and not _ARXIV_ANY.search(e) and not _DOI_ANY.search(e) and _namey(e.rstrip(". ")):
+        scan = _scannable(e)
+        if (_year(scan) is None and not _ARXIV_ANY.search(scan) and not _DOI_ANY.search(scan)
+                and _namey(scan.rstrip(". "))):
             carry = e                                  # names alone: the rest of this reference comes next
             continue
         merged.append(e)
@@ -906,7 +925,7 @@ def _guess(raw: str) -> tuple[str, list[str], int | None]:
 
     A year token ("2023", "2024b") is never taken for the title.
     """
-    text = re.sub(r"\s+", " ", raw).strip()
+    text = re.sub(r"\s+", " ", (raw or "")[:RAW_MAX * 2]).strip()[:RAW_MAX]
     year = _year(text)
     title = ""
     q = re.search(r"[\u201c\"]([^\u201d\"]{8,300})[\u201d\"]", text)
@@ -931,8 +950,8 @@ def _guess(raw: str) -> tuple[str, list[str], int | None]:
     if m:
         family = m.group(1)
     else:
-        lead = _lead(text)
-        head = lead[0] if lead else text
+        lead = _lead(text[:_LOOKAHEAD_CHARS])
+        head = lead[0] if lead else text[:_LOOKAHEAD_CHARS]
         first = re.split(r",|\band\b|&|\(", head, maxsplit=1)[0]
         tokens = [t.strip(".") for t in first.split()]
         tokens = [t for t in tokens if t and not _YEAR_TOKEN.match(t) and not re.fullmatch(r"[A-Z]", t)]
@@ -983,12 +1002,12 @@ def refs_from_pdf(pages: list[str]) -> list[Ref]:
     from .identity import normalise_doi
     refs = []
     for raw in raws:
-        raw = re.sub(r"-\s+(?=[a-z])", "", re.sub(r"\s+", " ", raw)).strip()
+        raw = re.sub(r"-\s(?=[a-z])", "", re.sub(r"\s+", " ", raw[:RAW_MAX * 2])).strip()[:RAW_MAX]
         if len(raw) < 20:
             continue
         title, families, year = _guess(raw)
-        doi = _DOI_ANY.search(raw)
-        arx = _ARXIV_ANY.search(raw)
+        doi = _DOI_ANY.search(_scannable(raw))
+        arx = _ARXIV_ANY.search(_scannable(raw))
         refs.append(Ref(n=len(refs) + 1, title=title, authors=families, year=year,
                         doi=normalise_doi(doi.group(1).rstrip(".")) if doi else None,
                         arxiv=arx.group(1) if arx else None, raw=raw[:600], parsed=how))
