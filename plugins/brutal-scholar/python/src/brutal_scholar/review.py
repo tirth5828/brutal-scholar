@@ -6,7 +6,10 @@ One review is one draft read for one venue, kept as a folder of stage artifacts:
         review.json      what was reviewed, for which venue, when, and the review it follows (`previous`)
         draft.md         the draft's text; page-anchored (contracts.PAGE_MARK) when it came from a PDF
         draft-src.tex    a LaTeX draft flattened into one file, with `% @ <file>:<line>` anchors
-        outbound.jsonl   every request `review integrity` sent (reference metadata only)
+        outbound.jsonl   every request sent for this review: the integrity scan's (reference metadata
+                         only) and every `sources` call tagged with the review's purpose tag
+                         (`review-<draft-slug>-<folder date>`, `purpose_tag`); the data folder's
+                         logs/outbound.jsonl has them too
         <artifacts>      one or two per stage, written by the reviewer skills (STAGES)
         report.md        assembled by `assemble` from the artifacts present
 
@@ -229,6 +232,78 @@ def review_id(paths: DataPaths, rdir: Path) -> str:
         return _fwd(Path(rdir).resolve().relative_to(paths.reviews.resolve()))
     except ValueError:
         return _fwd(Path(rdir).name)
+
+
+# --------------------------------------------------------------------------- the review's outbound log
+
+TAG_PREFIX = "review-"
+_SLUG = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+
+
+def purpose_tag(paths: DataPaths, rdir: Path) -> str:
+    """The purpose tag every online request for this review carries: `review-<draft-slug>-<folder date>`."""
+    return TAG_PREFIX + review_id(paths, rdir).replace("/", "-")
+
+
+def folder_for_tag(paths: DataPaths, tag: str | None) -> Path | None:
+    """The review folder whose purpose tag `tag` is, or None. Only an existing folder under reviews/."""
+    tag = tag or ""
+    if not tag.startswith(TAG_PREFIX) or len(tag) > 120:
+        return None
+    rest = tag[len(TAG_PREFIX):]
+    root = paths.reviews
+    for i, ch in enumerate(rest):
+        if ch != "-":
+            continue
+        slug, folder = rest[:i], rest[i + 1:]
+        if not (_SLUG.match(slug) and _FOLDER.match(folder)):
+            continue
+        rdir = root / slug / folder
+        if (rdir / REVIEW_JSON).is_file() and rdir.resolve().parent.parent == root.resolve():
+            return rdir.resolve()
+    return None
+
+
+class OutboundLog:
+    """A transport that writes every request it passes on to a review folder's outbound.jsonl.
+
+    One line per request: when, the URL, the purpose, the status and whether the answer came
+    from the cache (then nothing was sent). The data folder's logs/outbound.jsonl is the
+    inner transport's business and stays as it is.
+    """
+
+    def __init__(self, inner, log: Path):
+        self.inner = inner
+        self.log = Path(log)
+        self.sent = 0
+
+    def get(self, url: str, *, accept: str = "application/json", purpose: str = "", **kw):
+        from .fsutil import append_jsonl
+        from .model import now_iso
+        response = self.inner.get(url, accept=accept, purpose=purpose, **kw)
+        cached = bool(getattr(response, "from_cache", False))
+        self.sent += 0 if cached else 1
+        line = {"at": now_iso(), "url": url, "purpose": purpose, "status": getattr(response, "status", 0),
+                "from_cache": cached}
+        if getattr(response, "error", ""):
+            line["error"] = clean(response.error, 200)
+        append_jsonl(self.log, line)
+        return response
+
+    def budget_left(self, host: str):
+        from .http import UNLIMITED
+        fn = getattr(self.inner, "budget_left", None)
+        return fn(host) if callable(fn) else UNLIMITED
+
+    def cooloff(self, host: str):
+        fn = getattr(self.inner, "cooloff", None)
+        return fn(host) if callable(fn) else (0.0, "")
+
+
+def logged_for(paths: DataPaths, tag: str | None, transport):
+    """`transport`, also writing to the review folder's outbound.jsonl when `tag` is a review's purpose tag."""
+    rdir = folder_for_tag(paths, tag)
+    return OutboundLog(transport, rdir / OUTBOUND) if rdir is not None else transport
 
 
 # --------------------------------------------------------------------------- reading drafts
@@ -767,6 +842,7 @@ def status(paths: DataPaths, rdir: Path, *, record: bool = True) -> dict:
     return {
         "dir": shown_path(rdir),
         "id": meta.get("id") or review_id(paths, rdir),
+        "purpose_tag": purpose_tag(paths, rdir),
         "draft": shown_path(meta.get("draft") or ""),
         "draft_slug": meta.get("draft_slug"),
         "format": meta.get("format"),

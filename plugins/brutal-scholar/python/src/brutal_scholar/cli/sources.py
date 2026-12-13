@@ -10,6 +10,10 @@ Only short queries leave the machine; --embargo sends nothing at all.
     sources fetch <id> [--purpose TAG]           an open-access PDF into papers/, with page-anchored text
     sources budget                               what each source allows now; sends nothing
 
+Every request is written to the data folder's logs/outbound.jsonl. When the purpose tag is a
+review's (`review-<draft-slug>-<folder date>`), it is also written to that review folder's
+outbound.jsonl, so the folder shows everything sent for the review.
+
 A source that cannot answer now is listed under `deferred` and the command still
 exits 0. A query over 300 characters is a usage error (exit 2), so a draft passage
 or an idea's text is never sent. The work itself lives in `discover.py`.
@@ -52,6 +56,15 @@ def _deferral_warning(ctx, deferred) -> None:
                  "to fill the gap, and report the deferred searches as not run.")
 
 
+def _transport(paths, purpose: str):
+    """The real transport, tagged with the purpose. A review's tag also logs into that review's folder."""
+    from .. import discover
+    from ..config import load_config
+    from ..review import logged_for
+    inner = discover.transport_for(paths, load_config(paths))
+    return discover.Tagged(logged_for(paths, purpose, inner), purpose)
+
+
 def run(args, ctx):
     from .. import discover
     from ..config import load_config
@@ -71,7 +84,7 @@ def run(args, ctx):
         if args.embargo:
             return discover.search(query, sources=names, k=k, years=years, embargo=True)
         paths = ctx.paths().ensure()
-        transport = discover.Tagged(discover.transport_for(paths, load_config(paths)), args.purpose)
+        transport = _transport(paths, args.purpose)
         data = discover.search(query, transport=transport, sources=names, k=k, years=years,
                                library=discover.library_finder(paths))
         _deferral_warning(ctx, data["deferred"])
@@ -83,7 +96,7 @@ def run(args, ctx):
 
     discover.parse_id(args.id)                           # a malformed ID is a usage error before any request
     paths = ctx.paths().ensure()
-    transport = discover.Tagged(discover.transport_for(paths, load_config(paths)), args.purpose)
+    transport = _transport(paths, args.purpose)
     if args.action in ("refs", "cites"):
         k = discover.clamp_k(args.k, ctx.warn, 1, 200)
         data = discover.citations(args.action, args.id, transport=transport, k=k,

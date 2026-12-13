@@ -88,7 +88,7 @@ A headless run uses your Claude subscription when you are signed in. If `ANTHROP
 **Short search queries (at most 300 characters) and reference metadata (a title, a DOI, an arXiv ID) go to arXiv, OpenAlex, Crossref, CORE and dblp. Your ideas, drafts and reviews themselves never do.**
 
 - The idea pipeline and the reviewer look for prior work with short queries built from the idea or the draft, never with the idea or the draft itself.
-- Every request is written to `logs/outbound.jsonl` in your data folder, so you can read exactly what was sent. The `offline` setting stops all of it.
+- Every request is written to `logs/outbound.jsonl` in your data folder, so you can read exactly what was sent. A review's requests are also written to `outbound.jsonl` in its review folder. The `offline` setting stops all of it.
 - An **embargo** makes a review of a sensitive draft library-only: no request at all.
 - Downloads, with nothing of yours sent: ccfddl's public venue files, open-access PDFs you ask for, the demo's papers, and the embedding model once.
 - **Ideas, the idea inbox and briefs never leave the machine.** The idea runner runs only on your own computer.

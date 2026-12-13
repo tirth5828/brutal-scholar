@@ -24,7 +24,8 @@ found first. Four checks, written to `<review>/integrity.json`:
   otherwise `mismatch` (with what differs), `not-found`, `deferred` (embargo,
   offline, budget, a source down) or `not-checked` (a web page or software, or
   nothing to look up). Only reference metadata leaves the machine, every request
-  is written to `<review>/outbound.jsonl`, and the OpenAlex units spent are reported.
+  is written to `<review>/outbound.jsonl` with the review's purpose tag, and the
+  OpenAlex units spent are reported.
 
 Under an embargo no transport is built at all: zero requests.
 
@@ -39,7 +40,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .fsutil import append_jsonl, read_text, write_json_atomic
+from .fsutil import read_text, write_json_atomic
 from .model import Author, Ids, now_iso, shown_path
 from .safety import _INVISIBLE, clean
 
@@ -1385,33 +1386,18 @@ def _openalex_units(url: str, response) -> float:
     return cost / OPENALEX_SEARCH_USD
 
 
-class _LoggedTransport:
-    """Passes requests on and writes each to the review's outbound log (reference metadata only).
+def _logged_transport(inner, log: Path):
+    """The review's outbound log (reference metadata only) that also counts the OpenAlex units the scan spends."""
+    from .review import OutboundLog
 
-    It also counts the OpenAlex budget units the scan spends."""
+    class _Logged(OutboundLog):
+        openalex_units = 0.0
 
-    def __init__(self, inner, log: Path):
-        self.inner = inner
-        self.log = log
-        self.sent = 0
-        self.openalex_units = 0.0
-
-    def get(self, url: str, *, accept: str = "application/json", purpose: str = ""):
-        response = self.inner.get(url, accept=accept, purpose=purpose)
-        cached = bool(getattr(response, "from_cache", False))
-        self.sent += 0 if cached else 1
-        self.openalex_units += _openalex_units(url, response)
-        append_jsonl(self.log, {"at": now_iso(), "url": url, "purpose": purpose,
-                                "status": getattr(response, "status", 0), "from_cache": cached})
-        return response
-
-    def budget_left(self, host: str):
-        fn = getattr(self.inner, "budget_left", None)
-        return fn(host) if callable(fn) else None
-
-    def cooloff(self, host: str):
-        fn = getattr(self.inner, "cooloff", None)
-        return fn(host) if callable(fn) else (0.0, "")
+        def get(self, url: str, *, accept: str = "application/json", purpose: str = ""):
+            response = super().get(url, accept=accept, purpose=purpose)
+            self.openalex_units += _openalex_units(url, response)
+            return response
+    return _Logged(inner, log)
 
 
 def _searches_left(transport) -> int | None:
@@ -1581,11 +1567,13 @@ def scan(paths, rdir: Path, *, config, transport=None, max_refs: int = 150, prog
         sources = None
         logged = None
         if not embargo and not config.offline and max_refs > 0:
+            from .discover import Tagged
             from .http import HttpTransport
+            from .review import purpose_tag
             from .sources import Sources
-            logged = _LoggedTransport(transport if transport is not None else HttpTransport(paths, config=config),
-                                      rdir / OUTBOUND)
-            sources = Sources(logged)
+            logged = _logged_transport(transport if transport is not None else HttpTransport(paths, config=config),
+                                       rdir / OUTBOUND)
+            sources = Sources(Tagged(logged, purpose_tag(paths, rdir)))   # both logs say which review it served
             left = _searches_left(logged)
             openalex["searches_left_before"] = left
             if left is not None and left < min(OPENALEX_LOW, len(refs)):

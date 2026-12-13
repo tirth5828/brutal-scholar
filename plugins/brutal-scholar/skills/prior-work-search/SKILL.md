@@ -17,7 +17,7 @@ Find the papers closest to an idea or to a draft's claims, read them, and show e
 | Embargo | yes or no (from `review.json`) | no, unless the caller says yes |
 | Purpose tag | `review-<draft-slug>-<folder date>`, such as `review-faithfulness-draft-pdf-2026-12-13` | the idea ID, such as `idea-0007` |
 
-The reviewer's tag is the review id from `brutal-scholar review status "<review dir>" --json` (`data.id`, which is `<draft-slug>/<folder date>`) with its slash turned into a dash and `review-` in front. Keep a `-2` or `-3` when the folder name has one.
+The reviewer's tag is `data.purpose_tag` from `brutal-scholar review status "<review dir>" --json`: the review id (`data.id`, which is `<draft-slug>/<folder date>`) with its slash turned into a dash and `review-` in front. Keep a `-2` or `-3` when the folder name has one. Use it exactly: a request carrying it is written into the review folder's `outbound.jsonl` as well as the data folder's log, and a tag that names no review folder (a date alone, say) is logged only in the data folder.
 
 When the user asks directly ("has anyone done X?"), there is no input file. Write the idea down in two or three sentences in the conversation, use mode `full`, embargo no, purpose tag `adhoc`, and show the result in the conversation instead of writing a file, unless the user names one.
 
@@ -29,7 +29,7 @@ When the user asks directly ("has anyone done X?"), there is no input file. Writ
 4. **Embargo means library only.** Under an embargo, run none of the online commands (`sources search`, `refs`, `cites`, `get`, `fetch`). The one exception is `brutal-scholar sources search "<phrasing>" --embargo --json`, which sends nothing and only shows what would have been searched. Search with `brutal-scholar search` alone, and say in the output that online sources were not searched because of the embargo.
 5. **Quotes come only from text you actually read.** Copy the passage word for word, at most two sentences. The page is the number in the nearest `<!-- page N -->` mark above the passage. A paper you could not read in full is marked "abstract only", and its quote, if any, is from the abstract and says so.
 6. **Every overlap names its paper** by title, year and an identifier (DOI, arXiv ID, OpenAlex ID or library entry ID).
-7. **Tag every online command** with `--purpose <tag>`, so the outbound log shows which review or idea each request served.
+7. **Tag every online command** with `--purpose <tag>`, so the outbound log shows which review or idea each request served. A review's tag also puts each request in that review folder's `outbound.jsonl`.
 8. **The draft's own versions are not prior work.** A researcher's draft is often already on arXiv, or published. Its library entry and any record of the same paper (Step 1b) are set aside, listed once under "Versions of this draft found online", and never called an overlap or an identical prior result. Only a paper by **different authors** can be a dangerous overlap.
 
 ## Step 1. Read the input and split it into parts

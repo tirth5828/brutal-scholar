@@ -94,6 +94,9 @@ def test_the_purpose_tag_is_the_review_folder_name_with_its_date():
     example = f"review-{draft_slug(Path('faithfulness-draft.pdf'))}-2026-12-13"
     assert example == "review-faithfulness-draft-pdf-2026-12-13" and example in body
     assert "`review-2026-12-13`" not in body
+    assert "`data.purpose_tag`" in body and "review folder's `outbound.jsonl`" in body
+    integrity = _skill("integrity-scan")
+    assert "`data.purpose_tag`" in integrity and "review folder's `outbound.jsonl`" in integrity
 
 
 def test_k_is_per_source_and_the_searches_have_a_fixed_allowance_checked_against_the_budget():

@@ -69,7 +69,7 @@ Compare `data.work`'s title, first author and year with the cited ones. Without 
 brutal-scholar sources search "<words of the cited title>" -k 5 --purpose <review tag> --json
 ```
 
-The review tag is `review-<draft slug>-<folder date>`, the review id with its slash turned into a dash (for example `review-faithfulness-draft-pdf-2026-12-13`). Say in `integrity.md` which references you checked by hand and what you found.
+The review tag is `data.purpose_tag` from `brutal-scholar review status "<review dir>" --json`: `review-<draft slug>-<folder date>`, the review id with its slash turned into a dash (for example `review-faithfulness-draft-pdf-2026-12-13`). With it, each hand check is written into the review folder's `outbound.jsonl` beside the scan's own lookups. Say in `integrity.md` which references you checked by hand and what you found.
 
 ## Step 4. Write integrity.md
 
