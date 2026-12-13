@@ -35,7 +35,8 @@ STATUSES = ("planned", "ready", "running", "done", "failed", "dropped")
 OPEN = ("planned", "ready", "running", "failed")           # still needs time on the calendar
 ID = re.compile(r"exp-[0-9]{4,9}")                     # an id becomes a file name: checked with fullmatch
 _FILE = re.compile(r"(exp-[0-9]{4,9})\.md")
-_GPU = re.compile(r"([A-Za-z0-9][A-Za-z0-9._ -]{0,39}?)(?::([0-9]{1,4}))?")
+GPU_TYPE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,23}")  # one short word such as A100 or H100-80GB
+_GPU = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]{0,23})(?::([0-9]{1,4}))?")
 TITLE_MAX = 200
 
 
@@ -67,7 +68,7 @@ def _num(value, *, whole=False):
 def normalize(meta: dict, exp_id: str) -> dict:
     compute = meta.get("compute") if isinstance(meta.get("compute"), dict) else {}
     status = str(meta.get("status") or "planned").strip().lower()
-    gpu_type = str(compute.get("gpu_type") or "").strip() or None
+    gpu_type = _gpu_type(compute.get("gpu_type"))
     return {
         "id": exp_id,
         "project": str(meta.get("project") or ""),
@@ -84,9 +85,17 @@ def normalize(meta: dict, exp_id: str) -> dict:
         "start": projects.iso(projects.day_or_none(meta.get("start"))),
         "end": projects.iso(projects.day_or_none(meta.get("end"))),
         "results": str(meta["results"]) if meta.get("results") else None,
-        "created": str(meta.get("created") or ""),
-        "updated": str(meta.get("updated") or ""),
+        "created": projects.iso(projects.day_or_none(meta.get("created"))),
+        "updated": projects.iso(projects.day_or_none(meta.get("updated"))),
     }
+
+
+def _gpu_type(value) -> str | None:
+    """A GPU type as one short word (A100, H100-80GB); anything else a hand edit left reads as "other"."""
+    text = projects.guard(value, 24) if value not in (None, "") else ""
+    if not text:
+        return None
+    return text if GPU_TYPE.fullmatch(text) else "other"
 
 
 def _deps(value) -> list[str]:
@@ -166,7 +175,8 @@ def load_all(paths: DataPaths, project: str | None = None, warn=None) -> list[di
 def _parse_gpu(text: str) -> tuple[str, int]:
     m = _GPU.fullmatch(str(text or "").strip())
     if not m:
-        raise UsageError(f"{str(text)[:40]!r} is not a GPU request.", "Give --gpu as TYPE:COUNT, e.g. A100:4.")
+        raise UsageError(f"{str(text)[:40]!r} is not a GPU request.",
+                         "Give --gpu as TYPE:COUNT with a one-word type, e.g. A100:4 or H100-80GB:8.")
     count = int(m.group(2)) if m.group(2) else 1
     if count < 1:
         raise UsageError("--gpu needs at least one GPU.", "Give --gpu as TYPE:COUNT, e.g. A100:4.")
@@ -376,13 +386,14 @@ def pick_deadline(project: dict, watch: list[dict], on: date) -> tuple[date | No
     return best if best else (None, None)
 
 
-def _problem(kind: str, message: str, ids=()) -> dict:
-    return {"kind": kind, "message": message, "experiments": list(ids)}
+def _problem(kind: str, message: str, ids=(), **facts) -> dict:
+    """One problem: its kind, a message, the experiment ids, and the facts the message was built from."""
+    return {"kind": kind, "message": message, "experiments": list(ids), **facts}
 
 
 def schedule(paths: DataPaths, ref, *, warn=None, watch=None, everything=None) -> dict:
     """Dependency order, dates backward from the deadline, totals and problems for one project."""
-    project, _ = projects.load(paths, ref)
+    project, _ = projects.load(paths, ref, warn)
     project.pop("_extra", None)
     slug = project["id"]
     on = projects.today()
@@ -401,7 +412,8 @@ def schedule(paths: DataPaths, ref, *, warn=None, watch=None, everything=None) -
                                  f"`brutal-scholar project set {slug} --deadline YYYY-MM-DD`."))
     elif deadline < on:
         problems.append(_problem("deadline_past", f"The deadline {deadline.isoformat()} has passed; "
-                                 "every open experiment is late. Set a new one with `project set --deadline`."))
+                                 "every open experiment is late. Set a new one with `project set --deadline`.",
+                                 deadline=deadline.isoformat()))
 
     children: dict[str, list[str]] = {i: [] for i in open_ids}
     parents: dict[str, list[str]] = {i: [] for i in open_ids}
@@ -411,14 +423,16 @@ def schedule(paths: DataPaths, ref, *, warn=None, watch=None, everything=None) -
             if dep == i:
                 children[i].append(i)
             elif d is None:
-                problems.append(_problem("missing_dependency", f"{i} depends on {dep}, which does not exist.", [i]))
+                problems.append(_problem("missing_dependency", f"{i} depends on {dep}, which does not exist.", [i],
+                                         dependency=dep))
             elif d["status"] == "done":
                 continue
             elif d["status"] == "dropped":
-                problems.append(_problem("dropped_dependency", f"{i} depends on {dep}, which was dropped.", [i, dep]))
+                problems.append(_problem("dropped_dependency", f"{i} depends on {dep}, which was dropped.", [i, dep],
+                                         dependency=dep))
             elif d["project"] != slug:
                 problems.append(_problem("external_dependency", f"{i} depends on {dep} from another project; "
-                                         "it is not scheduled here.", [i, dep]))
+                                         "it is not scheduled here.", [i, dep], dependency=dep))
             elif i not in children[dep]:
                 children[dep].append(i)
                 parents[i].append(dep)
@@ -492,10 +506,12 @@ def schedule(paths: DataPaths, ref, *, warn=None, watch=None, everything=None) -
         })
         if late and not (deadline and deadline < on):
             problems.append(_problem("cannot_be_met", f"{i} had to start by {ls.isoformat()} to finish before "
-                                     f"{deadline.isoformat()}; it cannot be met.", [i]))
+                                     f"{deadline.isoformat()}; it cannot be met.", [i],
+                                     latest_start=ls.isoformat(), deadline=deadline.isoformat()))
         if ls and plan and e["status"] in OPEN and plan[1] > ls + timedelta(days=d - 1) and (s or t):
+            finish = (ls + timedelta(days=d - 1)).isoformat()
             problems.append(_problem("late_plan", f"{i} is planned to finish {plan[1].isoformat()}, after its latest "
-                                     f"finish {(ls + timedelta(days=d - 1)).isoformat()}.", [i]))
+                                     f"finish {finish}.", [i], planned_end=plan[1].isoformat(), latest_finish=finish))
 
     # the same GPU type in use by two open experiments on the same days
     gpu_rows = sorted((r for r in rows if r["status"] in OPEN and r["gpu_type"] and r["planned_start"]),
@@ -506,7 +522,8 @@ def schedule(paths: DataPaths, ref, *, warn=None, watch=None, everything=None) -
                 continue
             lo, hi = max(a["planned_start"], b["planned_start"]), min(a["planned_end"], b["planned_end"])
             problems.append(_problem("gpu_overlap", f"{a['id']} and {b['id']} both need {a['gpu_type']} GPUs "
-                                     f"from {lo} to {hi}.", [a["id"], b["id"]]))
+                                     f"from {lo} to {hi}.", [a["id"], b["id"]], gpu_type=a["gpu_type"],
+                                     start=lo, end=hi))
 
     by_status = {s: 0 for s in STATUSES}
     gpu_hours: dict[str, float] = {}
@@ -605,7 +622,7 @@ def ics_text(sched: dict) -> tuple[str, int, list[str]]:
         lines += ["BEGIN:VEVENT", f"UID:deadline.{slug}@brutal-scholar", f"DTSTAMP:{stamp}",
                   f"DTSTART;VALUE=DATE:{_day(sched['deadline'])}", f"DTEND;VALUE=DATE:{after.strftime('%Y%m%d')}",
                   f"SUMMARY:{_ics_text('Deadline: ' + sched['title'])}",
-                  f"DESCRIPTION:{_ics_text(sched['deadline_source'] or 'project deadline')}",
+                  f"DESCRIPTION:{_ics_text('The project deadline' if sched['deadline_source'] == 'project' else sched['deadline_source'])}",
                   "TRANSP:TRANSPARENT", "CATEGORIES:brutal-scholar,deadline", "END:VEVENT"]
         events += 1
     lines.append("END:VCALENDAR")
@@ -622,7 +639,7 @@ def write_ics(paths: DataPaths, ref, out=None, *, warn=None) -> dict:
                 "message": "Nothing has dates yet, so no calendar file was written. Set a deadline first."}
     target = Path(projects.check_local_path(out, "-o")).expanduser() if out else \
         paths.experiments / "ics" / f"{sched['project']}.ics"
-    if target.is_dir():
+    if target.is_dir() or target.suffix.lower() != ".ics":       # a folder: the file goes inside it
         target = target / f"{sched['project']}.ics"
     write_text_atomic(target, text)
     return {"project": sched["project"], "path": str(target.resolve()).replace("\\", "/"), "events": events,

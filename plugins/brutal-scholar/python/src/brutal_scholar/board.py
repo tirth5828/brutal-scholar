@@ -77,7 +77,7 @@ def score(stage: str, nd: dict | None, blockers: int, waiting_items: int, ready:
                         "text": f"{waiting} waiting on you (" + ", ".join(parts) + ")"})
     weight = STAGE_WEIGHT.get(stage, 0)
     if weight:
-        reasons.append({"key": "stage", "points": weight, "text": f"stage: {stage}"})
+        reasons.append({"key": "stage", "points": weight, "text": f"stage {stage}"})
     return sum(r["points"] for r in reasons), reasons
 
 
@@ -88,9 +88,72 @@ def order_key(p: dict):
     return (0 if pinned else 1, p["pin"] if pinned else 0, -p["score"], nd, p["_sort_title"], p["slug"])
 
 
+# -- every string on the board is built here from checked parts --------------------------------
+def _id(value) -> str | None:
+    text = str(value or "")
+    return text if xp.ID.fullmatch(text) else None
+
+
+def _day(value) -> str | None:
+    return projects.iso(projects.day_or_none(value))
+
+
+def _gpu(value) -> str | None:
+    text = projects.guard(value, 24) if value else ""
+    return text if xp.GPU_TYPE.fullmatch(text) else ("other" if text else None)
+
+
+def problem(p: dict) -> dict:
+    """A schedule problem for the board, rebuilt from its kind, checked ids, dates and GPU type.
+
+    The schedule's own message is never copied: it could carry a string a hand edit put in a record.
+    """
+    ids = [i for i in (_id(x) for x in p.get("experiments") or []) if i]
+    first = ids[0] if ids else "an experiment"
+    dep = _id(p.get("dependency")) or "an unknown id"
+    kind = p.get("kind")
+    texts = {
+        "no_deadline": "No deadline: dates cannot be computed.",
+        "deadline_past": f"The deadline {_day(p.get('deadline')) or ''} has passed; every open experiment is late.",
+        "cycle": " -> ".join(ids + ids[:1]) + " form a cycle; their dates cannot be computed.",
+        "missing_dependency": f"{first} depends on {dep}, which does not exist.",
+        "dropped_dependency": f"{first} depends on {dep}, which was dropped.",
+        "external_dependency": f"{first} depends on {dep} from another project; it is not scheduled here.",
+        "cannot_be_met": f"{first} had to start by {_day(p.get('latest_start'))} to finish before "
+                         f"{_day(p.get('deadline'))}; it cannot be met.",
+        "late_plan": f"{first} is planned to finish {_day(p.get('planned_end'))}, after its latest finish "
+                     f"{_day(p.get('latest_finish'))}.",
+        "gpu_overlap": f"{' and '.join(ids)} both need {_gpu(p.get('gpu_type')) or 'the same'} GPUs from "
+                       f"{_day(p.get('start'))} to {_day(p.get('end'))}.",
+    }
+    kind = kind if kind in texts else "other"
+    return {"kind": kind, "experiments": ids, "message": texts.get(kind, "A problem in the schedule.")}
+
+
+def _hours_by_type(d: dict) -> dict:
+    out: dict[str, float] = {}
+    for k, v in (d or {}).items():
+        key = _gpu(k) or "other"
+        out[key] = round(out.get(key, 0) + float(v), 3)
+    return {k: (int(v) if float(v).is_integer() else v) for k, v in out.items()}
+
+
+def _num(v):
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
 # -- the data model ----------------------------------------------------------------------------
 def collect(paths: DataPaths, warn=None) -> dict:
     """Everything the board shows, as one JSON-ready dict. Idea ids and states only; no draft or review text."""
+    said: set[str] = set()
+    outer = warn
+
+    def note(message: str) -> None:              # each warning once, though several readers meet the same record
+        if message not in said:
+            said.add(message)
+            outer(message)
+
+    warn = note if outer else None
     on = projects.today()
     watch = projects.watch_list(paths, warn)
     everything = xp.load_all(paths, warn=warn)
@@ -117,7 +180,7 @@ def collect(paths: DataPaths, warn=None) -> dict:
             r = reviews.get(key) or {}
             drafts.append({"key": projects.guard(key, 60), "reviews": r.get("reviews", 0),
                            "latest_date": r.get("latest_date"), "latest_stage": r.get("latest_stage"),
-                           "stages_done": r.get("stages_done", 0)})
+                           "stages_done": r.get("stages_done", 0), "submissions": r.get("submissions", 0)})
         idea_items = []
         for i in p["ideas"]:
             if projects.IDEA_ID.fullmatch(i):
@@ -127,35 +190,48 @@ def collect(paths: DataPaths, warn=None) -> dict:
         for i in idea_items:
             by_state[i["state"]] = by_state.get(i["state"], 0) + 1
         for e in sched["experiments"]:
+            if not _id(e["id"]):
+                continue
             exp_rows.append({"project": slug, "id": e["id"], "title": projects.guard(e["title"], 120),
-                             "status": e["status"], "depends_on": e["depends_on"],
-                             "duration_days": e["duration_days"], "gpu_type": projects.guard(e["gpu_type"], 40) or None,
-                             "gpu_count": e["gpu_count"], "hours": e["hours"], "gpu_hours": e["gpu_hours"],
-                             "storage_gb": e["storage_gb"], "memory_gb": e["memory_gb"],
-                             "planned_start": e["planned_start"], "planned_end": e["planned_end"],
-                             "planned_from": e["planned_from"], "latest_start": e["latest_start"],
-                             "latest_finish": e["latest_finish"], "slack_days": e["slack_days"],
-                             "cannot_be_met": e["cannot_be_met"], "in_cycle": e["in_cycle"]})
+                             "status": e["status"] if e["status"] in xp.STATUSES else "planned",
+                             "depends_on": [d for d in e["depends_on"] if _id(d)],
+                             "duration_days": _num(e["duration_days"]), "gpu_type": _gpu(e["gpu_type"]),
+                             "gpu_count": _num(e["gpu_count"]), "hours": _num(e["hours"]),
+                             "gpu_hours": _num(e["gpu_hours"]), "storage_gb": _num(e["storage_gb"]),
+                             "memory_gb": _num(e["memory_gb"]),
+                             "planned_start": _day(e["planned_start"]), "planned_end": _day(e["planned_end"]),
+                             "planned_from": e["planned_from"] if e["planned_from"] in ("record", "latest") else None,
+                             "latest_start": _day(e["latest_start"]), "latest_finish": _day(e["latest_finish"]),
+                             "slack_days": _num(e["slack_days"]),
+                             "cannot_be_met": bool(e["cannot_be_met"]), "in_cycle": bool(e["in_cycle"])})
         rows.append({
             "slug": slug, "title": projects.guard(p["title"], 160), "_sort_title": p["title"].casefold(),
             "stage": p["stage"], "pin": p["pin"], "score": total, "reasons": reasons,
-            "next_deadline": nd_out, "deadline": p["deadline"],
+            "next_deadline": nd_out, "deadline": _day(p["deadline"]),
             "venues": [{"key": v["key"], "year": v["year"], "track": projects.guard(v["track"], 40) or None}
                        for v in p["venues"]],
-            "team": projects.guard(p["team"], 60) or None,
+            "team": p["team"] if p["team"] and projects.SLUG.fullmatch(p["team"]) else None,
             "waiting": [projects.guard(t) for t in p["waiting_on_me"]],
             "blockers": [projects.guard(t) for t in p["blockers"]],
             "waiting_count": len(p["waiting_on_me"]) + ready, "blocker_count": len(p["blockers"]),
             "ready_experiments": [e["id"] for e in sched["experiments"] if e["status"] == "ready"],
             "experiments": {"total": len(sched["experiments"]), "by_status": sched["totals"]["by_status"],
                             "problems": len(sched["problems"])},
-            "schedule": {"deadline": sched["deadline"], "deadline_source": sched["deadline_source"],
-                         "days_left": sched["days_left"], "order": sched["order"], "problems": sched["problems"],
-                         "totals": sched["totals"]},
-            "reviews": {"total": sum(d["reviews"] for d in drafts), "drafts": drafts},
+            "schedule": {"deadline": _day(sched["deadline"]), "deadline_source": sched["deadline_source"],
+                         "days_left": _num(sched["days_left"]), "order": [i for i in sched["order"] if _id(i)],
+                         "problems": [problem(x) for x in sched["problems"]],
+                         "totals": {"experiments": sched["totals"]["experiments"],
+                                    "by_status": sched["totals"]["by_status"],
+                                    "gpu_hours": _hours_by_type(sched["totals"]["gpu_hours"]),
+                                    "gpu_hours_remaining": _hours_by_type(sched["totals"]["gpu_hours_remaining"]),
+                                    "other_hours": _num(sched["totals"]["other_hours"]),
+                                    "storage_gb": _num(sched["totals"]["storage_gb"]),
+                                    "memory_gb_peak": _num(sched["totals"]["memory_gb_peak"])}},
+            "reviews": {"total": sum(d["reviews"] for d in drafts), "drafts": drafts,
+                        "submissions": sum(d["submissions"] for d in drafts)},
             "ideas": {"items": idea_items, "by_state": by_state},
             "papers": papers.get(slug.casefold(), 0),
-            "updated": p["updated"] or None,
+            "updated": _day(p["updated"]),
         })
     rows.sort(key=order_key)
     for n, r in enumerate(rows, 1):
@@ -192,6 +268,7 @@ def collect(paths: DataPaths, warn=None) -> dict:
                    "experiments": len(exp_rows), "experiments_by_status": by_status,
                    "problems": sum(len(r["schedule"]["problems"]) for r in rows),
                    "ideas": len(ideas), "reviews": sum(r["reviews"] for r in reviews.values()),
+                   "submissions": sum(r["submissions"] for r in reviews.values()),
                    "deadlines_upcoming": sum(1 for d in deadlines if d["days"] >= 0 and d["deadline"])},
         "next_deadline": ({**nearest, "project": next(r["slug"] for r in rows if r["next_deadline"] == nearest)}
                           if nearest else None),
@@ -444,7 +521,9 @@ def _project_section(p: dict, exps: list[dict], deadlines: list[dict]) -> str:
         f'<li><span class="id">{esc(d["key"])}</span><span class="dr-stage">{_review_track(d["stages_done"])}'
         f'{esc(d["latest_stage"] or "not reviewed")}</span><span class="quiet">'
         + esc(f'{d["reviews"]} review{"s" if d["reviews"] != 1 else ""}'
-              + (f', latest {fmt_short(d["latest_date"])}' if d["latest_date"] else "")) + "</span></li>" for d in rv)
+              + (f', latest {fmt_short(d["latest_date"])}' if d["latest_date"] else "")
+              + (f' · {d["submissions"]} submission package{"s" if d["submissions"] != 1 else ""}'
+                 if d["submissions"] else "")) + "</span></li>" for d in rv)
         + "</ul>") if rv else '<p class="quiet">No drafts linked.</p>'
     ideas = p["ideas"]["items"]
     idea_html = ('<ul class="tags">' + "".join(
@@ -747,7 +826,8 @@ def render(m: dict) -> str:
     views = {"overview": _overview(m), "projects": _projects(m), "experiments": _experiments(m), "deadlines": _deadlines(m)}
     sections = "".join(f'<section class="view" id="view-{k}" role="tabpanel" aria-labelledby="tab-{k}" tabindex="0">'
                        f'<a class="anchor" id="{k}"></a>{views[k]}</section>' for k, _ in TABS)
-    data = json.dumps(m, ensure_ascii=True, separators=(",", ":")).replace("</", "<\\/").replace("<!--", "<\\!--")
+    data = (json.dumps(m, ensure_ascii=True, separators=(",", ":"))      # no <, > or & left to end the script early
+            .replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026"))
     return (
         "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
         "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"

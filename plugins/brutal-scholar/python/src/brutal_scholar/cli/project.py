@@ -92,6 +92,7 @@ def run(args, ctx):
             found = next((reviews[k] for k in projects.draft_keys(d) if k in reviews), None)
             drafts.append({"draft": d, "review_key": projects.draft_keys(d)[0],
                            "reviews": found["reviews"] if found else 0,
+                           "submissions": found["submissions"] if found else 0,
                            "latest_date": found["latest_date"] if found else None,
                            "latest_stage": found["latest_stage"] if found else None})
         states = {i["id"]: i["state"] for i in projects.ideas(paths)}

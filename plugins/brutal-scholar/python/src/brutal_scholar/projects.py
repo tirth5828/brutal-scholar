@@ -35,7 +35,9 @@ IDEA_ID = re.compile(r"(?i)\bidea-\d+\b")
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")          # a project slug becomes a folder name: checked with fullmatch
 _IDEA_DIR = re.compile(r"idea-[0-9]+")
 _REVIEW_DIR = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}(?:-[0-9]+)?")
-_VENUE_KEY = re.compile(r"[a-z0-9][a-z0-9._-]{0,39}")
+_SUBMISSION_DIR = re.compile(r"submission-[0-9]{4}-[0-9]{2}-[0-9]{2}(?:-[0-9]+)?")
+VENUE_KEY = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")      # checked with fullmatch, at the command and at load
+TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,39}")  # a track: one word, no spaces
 
 
 # -- the clock (tests replace `today`) --------------------------------------------
@@ -63,6 +65,8 @@ def day_or_none(value) -> date | None:
     """A date from a record field, or None when it is absent or unreadable (records can be edited by hand)."""
     if value in (None, ""):
         return None
+    if isinstance(value, str) and re.match(r"[0-9]{4}-[0-9]{2}-[0-9]{2}[T ]", value):
+        value = value[:10]                     # a timestamp: its date
     try:
         return parse_day(value)
     except UsageError:
@@ -156,22 +160,29 @@ def _as_list(value) -> list:
     return list(value) if isinstance(value, (list, tuple)) else [value]
 
 
-def _venues(value) -> list[dict]:
+def _venues(value, warn=None, where: str = "") -> list[dict]:
+    """Venues with a valid key (lower case letters, digits and dashes); any other is dropped with a warning."""
     out = []
     for v in _as_list(value):
         if isinstance(v, dict) and v.get("key"):
+            key = str(v["key"]).strip().lower()
+            if not VENUE_KEY.fullmatch(key):
+                if warn:
+                    warn(f"{where}a venue whose key is not a venue key was left out.")
+                continue
             year = v.get("year")
             try:
                 year = int(year) if year not in (None, "") else None
             except (TypeError, ValueError):
                 year = None
-            out.append({"key": str(v["key"]).strip().lower(), "year": year,
-                        "track": (str(v["track"]).strip() or None) if v.get("track") else None})
+            track = str(v.get("track") or "").strip()
+            out.append({"key": key, "year": year, "track": track if TOKEN.fullmatch(track) else None})
         elif isinstance(v, str) and v.strip():
             try:
                 out.append(parse_venue(v))
             except UsageError:
-                continue
+                if warn:
+                    warn(f"{where}a venue that does not read as KEY:YEAR was left out.")
     return out
 
 
@@ -184,14 +195,14 @@ def _pin(value) -> int | None:
         return None
 
 
-def normalize(meta: dict, slug: str) -> dict:
+def normalize(meta: dict, slug: str, warn=None) -> dict:
     """The record's fields with their types fixed, whatever a hand edit left behind."""
     stage = str(meta.get("stage") or "planning").strip().lower()
     return {
         "id": slug,
         "title": str(meta.get("title") or slug),
         "stage": stage if stage in STAGES else "planning",
-        "venues": _venues(meta.get("venues")),
+        "venues": _venues(meta.get("venues"), warn, f"projects/{slug}: "),
         "deadline": iso(day_or_none(meta.get("deadline"))),
         "folders": [str(x) for x in _as_list(meta.get("folders"))],
         "drafts": [str(x) for x in _as_list(meta.get("drafts"))],
@@ -200,16 +211,16 @@ def normalize(meta: dict, slug: str) -> dict:
         "pin": _pin(meta.get("pin")),
         "waiting_on_me": [str(x) for x in _as_list(meta.get("waiting_on_me")) if str(x).strip()],
         "blockers": [str(x) for x in _as_list(meta.get("blockers")) if str(x).strip()],
-        "created": str(meta.get("created") or ""),
-        "updated": str(meta.get("updated") or ""),
+        "created": iso(day_or_none(meta.get("created"))),
+        "updated": iso(day_or_none(meta.get("updated"))),
     }
 
 
-def load(paths: DataPaths, ref: str) -> tuple[dict, str]:
+def load(paths: DataPaths, ref: str, warn=None) -> tuple[dict, str]:
     """(normalized meta, notes body) of one project."""
     slug = find_slug(paths, ref)
     meta, body = read_record(project_file(paths, slug))
-    out = normalize(meta, slug)
+    out = normalize(meta, slug, warn)
     out["_extra"] = {k: v for k, v in meta.items() if k not in out}     # fields a newer version wrote: kept
     return out, body
 
@@ -227,7 +238,7 @@ def load_all(paths: DataPaths, warn=None) -> list[dict]:
     for name in list_slugs(paths, warn):
         try:
             meta, _ = read_record(project_file(paths, name))
-            out.append(normalize(meta, name))
+            out.append(normalize(meta, name, warn))
         except (BadRecord, OSError, UnicodeError) as exc:
             if warn:
                 warn(f"projects/{name}/project.md was skipped: {getattr(exc, 'message', exc)}")
@@ -238,7 +249,7 @@ def parse_venue(text: str) -> dict:
     """KEY:YEAR or KEY:YEAR:TRACK (a year is optional: KEY alone)."""
     parts = [p.strip() for p in str(text or "").split(":")]
     key = parts[0].lower()
-    if not _VENUE_KEY.fullmatch(key):
+    if not VENUE_KEY.fullmatch(key):
         raise UsageError(f"{text[:60]!r} is not a venue.", "Give --venue as KEY:YEAR, e.g. iclr:2027.")
     year = None
     if len(parts) > 1 and parts[1]:
@@ -246,6 +257,8 @@ def parse_venue(text: str) -> dict:
             raise UsageError(f"{text[:60]!r} has no four-digit year.", "Give --venue as KEY:YEAR, e.g. iclr:2027.")
         year = int(parts[1])
     track = (":".join(parts[2:]).strip() or None) if len(parts) > 2 else None
+    if track and not TOKEN.fullmatch(track):
+        raise UsageError(f"The track {track[:40]!r} is not one word.", "Give the track like main or datasets-benchmarks.")
     return {"key": key, "year": year, "track": track}
 
 
@@ -360,6 +373,9 @@ def update(paths: DataPaths, ref: str, *, stage=None, deadline=None, pin=None, w
             changes.append(f"{label} - {items.pop(i)}")
         meta[field] = items
     if not changes:
+        if any(x is not None for x in (stage, deadline, pin)) or any((wait, unwait, block, unblock)):
+            meta.pop("_extra", None)
+            return meta, []                     # asked for what is already so: nothing to write
         raise UsageError("Nothing to change.", "Give --stage, --deadline, --pin, --wait, --unwait, --block or --unblock.")
     save(paths, meta, body)
     meta.pop("_extra", None)
@@ -449,7 +465,8 @@ def draft_keys(draft: str) -> list[str]:
 def reviews(paths: DataPaths) -> dict[str, dict]:
     """reviews/<draft>/<date>/: per draft, the number of reviews, the latest one's date and the latest stage present.
 
-    Only folder and file names are looked at; no file in a review folder is opened.
+    Submission packages (reviews/<draft>/submission-<date>/) sit beside the reviews and are
+    counted on their own. Only folder and file names are looked at; no file is opened.
     """
     out: dict[str, dict] = {}
     try:
@@ -458,20 +475,23 @@ def reviews(paths: DataPaths) -> dict[str, dict]:
         return out
     for d in drafts:
         try:
-            runs = sorted((p for p in d.iterdir() if p.is_dir() and _REVIEW_DIR.fullmatch(p.name)),
-                          key=lambda p: _review_sort(p.name))
+            subs = [p for p in d.iterdir() if p.is_dir()]
         except OSError:
             continue
-        if not runs:
+        runs = sorted((p for p in subs if _REVIEW_DIR.fullmatch(p.name)), key=lambda p: _review_sort(p.name))
+        packages = sum(1 for p in subs if _SUBMISSION_DIR.fullmatch(p.name))
+        if not runs and not packages:
             continue
-        latest = runs[-1]
-        try:
-            present = {f.name for f in latest.iterdir() if f.is_file()}
-        except OSError:
-            present = set()
-        stages = [s for s in REVIEW_STAGES if f"{s}.md" in present]
-        out[d.name] = {"key": d.name, "reviews": len(runs), "latest_date": latest.name[:10],
-                       "latest_stage": stages[-1] if stages else None, "stages_done": len(stages)}
+        stages = []
+        if runs:
+            try:
+                present = {f.name for f in runs[-1].iterdir() if f.is_file()}
+            except OSError:
+                present = set()
+            stages = [s for s in REVIEW_STAGES if f"{s}.md" in present]
+        out[d.name] = {"key": d.name, "reviews": len(runs), "latest_date": runs[-1].name[:10] if runs else None,
+                       "latest_stage": stages[-1] if stages else None, "stages_done": len(stages),
+                       "submissions": packages}
     return out
 
 
@@ -523,7 +543,8 @@ def ideas(paths: DataPaths) -> list[dict]:
 # -- the watch list ---------------------------------------------------------------------------
 def _url(value) -> str | None:
     text = str(value or "").strip()
-    return text if re.match(r"(?i)^https?://[^\s\"'<>]+$", text) and len(text) <= 500 else None
+    ok = re.fullmatch(r"(?i)https?://[^\s\"'<>]+", text) and len(text) <= 500 and not IDEA_ID.search(text)
+    return text if ok else None
 
 
 def watch_list(paths: DataPaths, warn=None) -> list[dict]:
@@ -542,6 +563,10 @@ def watch_list(paths: DataPaths, warn=None) -> list[dict]:
     for v in rows or []:
         if not isinstance(v, dict) or not v.get("key"):
             continue
+        if not VENUE_KEY.fullmatch(str(v["key"]).strip().lower()):
+            if warn:
+                warn("venues/watch.json: a venue whose key is not a venue key was left out.")
+            continue
         try:
             year = int(v.get("year")) if v.get("year") not in (None, "") else None
         except (TypeError, ValueError):
@@ -556,8 +581,8 @@ def watch_list(paths: DataPaths, warn=None) -> list[dict]:
             u = _url(s.get("url") or s.get("link")) if isinstance(s, dict) else _url(s)
             if u and u not in sources:
                 sources.append(u)
-        out.append({"key": clean(str(v["key"]), 40).lower(), "year": year,
-                    "title": clean(str(v.get("title") or ""), 160) or None,
+        out.append({"key": str(v["key"]).strip().lower(), "year": year,
+                    "title": guard(v.get("title") or "", 160) or None,
                     "dates": dates, "link": _url(v.get("link")), "sources": sources[:6]})
     return out
 
