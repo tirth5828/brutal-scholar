@@ -132,6 +132,42 @@ def test_every_command_a_skill_names_exists(path):
                 assert token.split("=")[0] in known, f"{path.parent.name}: `{command}` has no flag {token}"
 
 
+def _parse_problems(body):
+    """Each `brutal-scholar ... --json` call in the body that the real parser rejects for its shape.
+
+    The check above only walks actions and flag names, so `persona panel review --json` (a panel
+    given as a word, where the command wants `--panel review`) slipped through. Here each call
+    is parsed for real, with every placeholder as "1": a missing required argument or a word the
+    command does not take is a problem; a placeholder of the wrong type is not.
+    """
+    from brutal_scholar.cli import _Usage, build_parser
+    problems = []
+    for fragment in _code(body):
+        for match in _COMMAND.finditer(fragment):
+            tokens = shlex.split(re.sub(r"<[^>]*>", "PLACEHOLDER", match.group(1)))
+            cut = next((i for i, t in enumerate(tokens) if t[:1] in "<>|;" or t in ("&&", "||")), len(tokens))
+            tokens = ["1" if t == "PLACEHOLDER" else t for t in tokens[:cut]]
+            if not tokens or tokens[0].startswith("-") or "--json" not in tokens or {"-h", "--help"} & set(tokens):
+                continue
+            try:
+                build_parser().parse_args(tokens)
+            except _Usage as exc:
+                if "unrecognized arguments" in str(exc) or "arguments are required" in str(exc):
+                    problems.append(f"`brutal-scholar {' '.join(tokens)}`: {exc}")
+    return problems
+
+
+def test_the_parse_check_catches_a_panel_given_as_a_word():
+    assert _parse_problems("Run `brutal-scholar persona panel review --json`.")
+    assert not _parse_problems("Run `brutal-scholar persona panel --panel review --json`.")
+
+
+@pytest.mark.parametrize("path", SKILL_FILES, ids=lambda p: p.parent.name)
+def test_every_command_a_skill_runs_parses(path):
+    _, body = _split(path)
+    assert _parse_problems(body) == []
+
+
 def test_setup_installs_with_the_agreed_line_and_marks_the_version():
     _, body = _split(SKILLS / "setup" / "SKILL.md")
     # Installed from INSIDE the package folder: uv splits a path given as the package at a space.

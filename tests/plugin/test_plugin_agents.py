@@ -135,6 +135,13 @@ def test_every_command_an_agent_names_exists(path):
                 assert token in known, f"{path.stem}: `{command}` has no flag {token}"
 
 
+@pytest.mark.parametrize("path", AGENT_FILES, ids=lambda p: p.stem)
+def test_every_command_an_agent_runs_parses(path):
+    from test_plugin_skills import _parse_problems
+    _, body = _split(path)
+    assert _parse_problems(body) == []
+
+
 def test_the_shipped_copy_equals_the_agent_files():
     from brutal_scholar import _roster, personas
     files = {p.stem: p.read_text(encoding="utf-8") for p in AGENT_FILES}
