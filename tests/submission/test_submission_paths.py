@@ -136,3 +136,36 @@ def test_a_network_submission_folder_is_refused_unseen(cli, guard):
     assert code == 2 and out["error"]["code"] == "USAGE" and touched == []
     code, out = cli("submission", "build", "//evil/share/x")
     assert code == 2 and touched == []
+
+
+def test_a_network_draft_path_is_refused_before_it_is_touched(tmp_path, monkeypatch):
+    """Integration (lead): the draft argument gets the same refusal as upload paths."""
+    import os
+    import pytest
+    from brutal_scholar import submission
+    from brutal_scholar.errors import UsageError
+    from brutal_scholar.paths import DataPaths
+
+    real_stat = os.stat
+
+    def guarded(path, *a, **k):
+        assert not str(path).startswith(("\\\\", "//")), f"touched {path}"
+        return real_stat(path, *a, **k)
+
+    monkeypatch.setattr(os, "stat", guarded)
+    paths = DataPaths(tmp_path / "data").ensure()
+    for bad in ("\\\\evil\\share\\paper.pdf", "//evil/share/paper.pdf"):
+        with pytest.raises(UsageError):
+            submission.start(paths, bad, "iclr", 2027)
+
+
+def test_the_brief_path_is_the_venues_one(tmp_path):
+    import pytest
+    from brutal_scholar import submission, venues
+    from brutal_scholar.errors import UsageError
+    from brutal_scholar.paths import DataPaths
+
+    paths = DataPaths(tmp_path / "data")
+    assert submission.brief_path(paths, "iclr", 2027) == venues.brief_path(paths, "iclr", 2027)
+    with pytest.raises(UsageError):
+        submission.brief_path(paths, "../x", 2027)

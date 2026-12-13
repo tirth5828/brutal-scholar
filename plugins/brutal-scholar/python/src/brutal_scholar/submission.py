@@ -74,8 +74,9 @@ def _now() -> datetime:
 # -- start ---------------------------------------------------------------------------------------
 
 def brief_path(paths, key: str, year: int, track: str = "") -> Path:
-    """Where venue-intel keeps the venue brief: venues/<key>/<year>[-<track>]/brief.md."""
-    return paths.venues / key / (f"{year}-{track}" if track else str(year)) / "brief.md"
+    """Where venue-intel keeps the venue brief (venues.brief_path: every part checked, kept inside venues/)."""
+    from .venues import brief_path as venue_brief_path
+    return venue_brief_path(paths, key, year, track)
 
 
 def draft_slug(draft: Path, reviews: Path) -> str:
@@ -115,6 +116,9 @@ def start(paths, draft: str, venue: str, year: int, track: str = "", now: dateti
     track = _key(track, "--track") if (track or "").strip() else ""
     if not 1900 <= int(year) <= 2200:
         raise UsageError(f"{year} is not a plausible year.", "Use --year with the edition's year, such as 2027.")
+    why = _remote(str(draft))
+    if why:
+        raise UsageError(f"The draft path is {why}.", "Copy the draft to a folder on this machine and pass that path.")
     path = Path(draft).expanduser()
     if not path.exists():
         raise NotFound(f"The draft {clean(str(draft), 300)} does not exist.",
