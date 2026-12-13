@@ -59,3 +59,15 @@ def test_an_unbuilt_action_says_so_in_one_json_object(capsys):
     out = json.loads(capsys.readouterr().out)
     if code != 0:            # still a stub
         assert out["ok"] is False and out["error"]["code"] in ("NOT_IMPLEMENTED", "NOT_SET_UP")
+
+
+def test_version_flag_prints_the_same_as_the_version_command(capsys):
+    from brutal_scholar import __version__
+    for argv in (["--version"], ["--version", "--json"], ["--json", "--version"]):
+        assert main(argv) == 0
+        flag = capsys.readouterr().out
+        assert main(["version", *[a for a in argv if a == "--json"]]) == 0
+        assert flag == capsys.readouterr().out and __version__ in flag
+    assert main(["--json", "--version"]) == 0
+    payload = __import__("json").loads(capsys.readouterr().out)
+    assert payload["ok"] and payload["command"] == "version" and payload["data"] == {"version": __version__}
