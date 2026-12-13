@@ -63,7 +63,7 @@ brutal-scholar idea intake <file> --mode quick --json
 
 Pass the `file` name from the queue. `data.id` is the new idea id.
 
-What intake does with the inbox file, whichever way the seed was named: the idea's `seed.md` keeps the seed's text exactly as captured, byte for byte. The inbox file's front matter (its capture time and channel) is not part of the seed and is not copied into `seed.md`: those two values go into the idea's `idea.md` as `captured` and `captured_via`. A drop-folder file has no front matter: all of it is the seed, and its capture time is the file's modification time. The inbox file itself, front matter included, moves unchanged to `inbox/done/`; it is never deleted.
+What intake does with the inbox file, whichever way the seed was named: the idea's `seed.md` keeps the seed's text exactly as captured, byte for byte. The inbox file's front matter (its capture time and channel) and the one blank line after it are not part of the seed and are not copied into `seed.md`: the two values go into the idea's `idea.md` as `captured` and `captured_via`, in local time with its offset like every time there. A drop-folder file has no front matter: all of it is the seed, and its capture time is the file's modification time. The inbox file itself, front matter included, moves unchanged to `inbox/done/`; it is never deleted.
 
 ## Step 2. Run the stages
 
@@ -77,20 +77,27 @@ Repeat until the idea is done or the run must stop:
 
    - `data.held` is `parked` or `dropped`: stop with `idea run stopped: <id>`. Never reopen an idea on your own.
    - `data.next` is null and `data.complete` is true: the idea is done. Go to Step 3.
-   - `data.stale` is true: the stage ran before an earlier stage was redone, so its file is out of date. Set the old files aside first (they are kept in `old/`, never deleted):
+   - `data.stale` is true: the stage ran before an earlier stage was redone, so its file is out of date. Set the old files aside first, with the stage's working files such as panel files and round folders (they are kept in `old/`, never deleted):
 
      ```
      brutal-scholar idea set <id> --redo <stage> --json
      ```
 
-2. Run the stage's skill (`data.skill`) on this idea. Give it the idea id, the folder (`data.folder`) and the mode; for prior-work, also its search allowance (see "Budget the source searches" below). The skill writes the files in `data.writes` into that folder. Tell it the run is unattended, so it states assumptions instead of asking.
-3. Checkpoint the stage:
+2. Run the stage's skill (`data.skill`) on this idea. Give it the idea id, the folder (`data.folder`) and the mode; for prior-work, also the file to search for (`intake.md`), the output file (`prior-work.md` in the folder) and its search allowance (see "Budget the source searches" below). The skill writes the files in `data.writes` into that folder. Tell it the run is unattended, so it states assumptions instead of asking.
+3. Record the subagent calls the stage made, once per model:
+
+   ```
+   brutal-scholar idea calls <id> <stage> <count> --model <model> --json
+   ```
+
+   Count every subagent dispatched for this stage in this session, by you or by a subagent you started, retries and failed answers included. The model is the one the subagent ran on: the seat's `model` in `brutal-scholar persona panel --panel ideas --json`, or the `model` in the agent's file; for `inherit` or a general-purpose subagent without one, your own model's short name (`opus`, `sonnet`, `haiku`). Record the calls whether the stage finished, paused or failed, before you checkpoint or stop, so a resumed stage adds to its tally. A stage that started no subagent records nothing. The tally goes into the idea's `idea.md`; `brutal-scholar idea show <id> --json` gives it per stage and model (`data.calls`) and for the whole run (`data.calls_total`), and the brief reports the total.
+4. Checkpoint the stage:
 
    ```
    brutal-scholar idea stage <id> <stage> --done --json
    ```
 
-   The command refuses (`ARTIFACT_MISSING`) when the stage's file is missing or empty. Then the stage did not finish: run its skill again once. If it fails a second time, record why and stop:
+   The command refuses (`ARTIFACT_MISSING`) when the stage's file is missing or empty. If the stage paused for the source budget, that is expected: do not run it again, and follow "Budget the source searches" below. Otherwise the stage did not finish: run its skill again once. If it fails a second time, record why and stop:
 
    ```
    brutal-scholar idea set <id> --note "<stage> stopped: <error code, one line>" --json
@@ -98,35 +105,55 @@ Repeat until the idea is done or the run must stop:
 
    Print `idea run stopped: <id>` and end the run.
 
-Checkpoints make the run resumable. When a run stops (the usage limit, a crash, a closed laptop), the next run calls `idea next` and carries on from the first stage not done. A stage that was half done starts again from its beginning; its partial file is simply rewritten.
+Checkpoints make the run resumable. When a run stops (the usage limit, a crash, a closed laptop), the next run calls `idea next` and carries on from the first stage not done. A stage that was half done starts again from its beginning; its partial file is simply rewritten. The forge is the exception: each finished step of a round is kept in `forge/`, and it resumes from the first step not done.
 
 ### Budget the source searches
 
-Before the prior-work, tournament, forge and lit-review stages, check the source budget:
+The online sources are free and need no key, but OpenAlex, the main one, allows each computer a small number of searches a day. This section is the one place that says how the idea path counts them.
 
 ```
 brutal-scholar sources budget --json
 ```
 
-`data.openalex.searches_left` is how many OpenAlex searches today still allows (null when no daily cap is set: treat it as plenty). Each `sources search`, `sources refs` or `sources cites` call counts as one source search and can spend one of them. Searches of the researcher's own library send nothing and are not counted.
+It sends nothing. How the command counts:
 
-**Before prior-work**, give the stage an allowance of source searches:
+- `data.openalex.searches_left` is how many OpenAlex searches today still allows. The `openalex` row of `data.sources` gives the same number as `daily_searches_left` (null there means no budget is kept: treat it as plenty). The other sources have no daily count; they are only paced.
+- A `sources search` that asks OpenAlex spends 1 search. The default sources include OpenAlex; a search with `--source arxiv --source crossref --source core` spends none.
+- `sources refs` and `sources cites` spend 0.1 of a search each: OpenAlex charges a reference or citing-works query a tenth of a search, and the lookup of the work by its ID before it is free.
+- `sources get` and `sources fetch` spend nothing: a lookup by DOI, arXiv ID or OpenAlex ID is free, and the PDF comes from arXiv or the publisher, not from OpenAlex.
+- A search of the researcher's own library sends nothing and spends nothing.
+- `data.openalex.search_units_used` is what today's calls have spent, in searches; `data.openalex.requests` counts every OpenAlex request, the free ones included; `data.openalex.daily_cap` is the day's cap from the config (`openalex_daily_searches`).
+- `data.openalex.remaining_usd` is what OpenAlex itself last reported as left today for this computer's IP address, in US dollars, or null before any answer carried it. A search costs $0.001 there and a reference query $0.0001. `searches_left` already takes it into account: it is the smaller of what the daily cap leaves and what `remaining_usd` buys after $0.005 kept for others who share the IP. Read `searches_left`; never work a number out from `remaining_usd`.
+
+**The reserve.** Every stage leaves 10 OpenAlex searches for other work, such as an integrity scan or a review's prior-work search. A stage spends at most `searches_left` minus 10.
+
+**The allowance** is the most `sources search` calls one prior-work search may make, whatever sources each asks:
 
 | Mode | Source searches allowed |
 |---|---|
 | quick | at most 6 |
 | full | at most 20 |
 
-- When `searches_left` is lower than the allowance, scale the allowance down to `searches_left`.
-- When `searches_left` is 0, stop here without checkpointing and print `idea run paused: <id>`. The next run, after the daily reset, resumes at prior-work.
-- Tell the `brutal-scholar:prior-work-search` skill the allowance. It sends one phrasing per part before any second phrasing, stops sending source searches when the allowance is used (library searches go on), and writes under "Limits of this search" in `prior-work.md`: the allowance, how many it used, and, when the allowance was scaled down, why, for example "source searches cut from 20 to 12: OpenAlex had 12 searches left today".
+`refs`, `cites`, `get` and `fetch` calls are not counted against the allowance; `refs` and `cites` still spend their 0.1 from `searches_left`.
 
-**Before the tournament, forge and lit-review stages:** if `searches_left` is below 30, stop here without checkpointing and print `idea run paused: <id>`. The next run, after the daily reset, resumes at this stage. A literature review alone can spend most of a day's OpenAlex budget.
+**Before the prior-work stage**, check the budget and give the stage its allowance for the idea's mode:
+
+- When `searches_left` minus 10 is lower than the allowance, scale the allowance down to `searches_left` minus 10.
+- When `searches_left` is 10 or fewer, stop here without checkpointing, note it (`idea set <id> --note "prior-work paused: <N> OpenAlex searches left"`) and print `idea run paused: <id>`. The next run, after the daily reset, resumes at prior-work.
+- Tell the `brutal-scholar:prior-work-search` skill the allowance. It sends one phrasing per part before any second phrasing, stops sending source searches when the allowance is used (library searches go on), and writes under "Limits of this search" in `prior-work.md`: the allowance, how many it used, and, when the allowance was scaled down, why, for example "source searches cut from 20 to 12: OpenAlex had 22 searches left today, 10 kept for other work".
+
+**The tournament** sends no searches; it needs no check.
+
+**The forge and lit-review** check the budget themselves, the forge before each search it sends (`brutal-scholar:question-forge`, "The forge's searches") and lit-review before it starts (`brutal-scholar:lit-review`, Step 0). Each keeps its gate, the number of OpenAlex searches that must be left, in that one place; never check another number for them here. A stage that pauses for the budget says so and writes no stage file. Then:
+
+1. Record its subagent calls (step 3 above). Do not checkpoint it and do not run it again.
+2. Note it: `brutal-scholar idea set <id> --note "<stage> paused: <N> OpenAlex searches left, gate <G>" --json`.
+3. Print `idea run paused: <id>`. The next run, after the daily reset, resumes the stage.
 
 ### Pause rather than cut corners
 
 - A stage that would run short of source searches pauses (above) rather than run thin, except prior-work, which runs on its scaled-down allowance and says so.
-- If the session reaches its usage limit mid-stage, nothing needs saving: the checkpoint of the last finished stage is already written.
+- If the session reaches its usage limit mid-stage, nothing needs saving: the checkpoint of the last finished stage is already written. The subagent calls of the stopped stage are not recorded; say so in the next run's note if you know how many there were.
 
 ## Step 3. Notify and continue
 
@@ -157,11 +184,11 @@ Every line you print or send at the end is one of these, and nothing else:
 
 The pipeline runs on the researcher's own machine, never in the cloud:
 
-- **On wake or on a timer:** a local scheduled task in the Claude desktop app, with the prompt "Run the brutal-scholar:idea-pipeline skill on the idea queue."
+- **On wake or on a timer:** the `brutal-scholar:idea-runner` skill sets up a scheduled task on this computer, or a local scheduled task in the Claude desktop app runs the prompt "Run the brutal-scholar:idea-pipeline skill on the idea queue."
 - **From the phone:** a Remote Control session on the computer; say "research my new ideas".
 - **While a session is open:** `/loop` with the same prompt.
 
-On a machine with an Anthropic API key in its environment, a headless `claude -p` run bills that key instead of the plan. Use the desktop app's scheduled task instead.
+On a machine with an Anthropic API key in its environment, a headless `claude -p` run bills that key instead of the plan. The idea runner's script removes the variable for its own runs; never start a headless run any other way.
 
 The daily budget is `idea_daily_runs` in the data folder's config (default 3 full runs a day). Change it with `brutal-scholar config set idea_daily_runs <number>`.
 
