@@ -555,11 +555,35 @@ def _work_records(given: str, clients: Clients) -> tuple[Ids, list[Work], list, 
     return ids, works, searched, deferred
 
 
+def keep_given_doi(record: dict, given: str) -> dict:
+    """Put the DOI the work was looked up by back into the record's `ids`.
+
+    `normalise_ids` moves an arXiv DOI (10.48550/arXiv.<id>) to the arXiv key, which is right
+    for matching but left a preprint looked up by its DOI with no DOI at all. The DOI asked
+    for fills `doi` when the work has none, and is otherwise listed in `alt_dois`.
+    """
+    given = (given or "").strip().strip("<>\"'").strip()
+    if _OPENALEX_ID.match(given) or normalise_arxiv(given):
+        return record
+    doi = normalise_doi(given)
+    if not doi:
+        return record
+    ids = record["ids"]
+    alts = list(ids.get("alt_dois") or [])
+    if doi == ids.get("doi") or doi in alts:
+        return record
+    if not ids.get("doi"):
+        record["ids"] = {"doi": doi, **{k: v for k, v in ids.items() if k != "doi"}}
+    else:
+        ids["alt_dois"] = alts + [doi]
+    return record
+
+
 def get_work(given: str, *, transport, library: Callable | None = None) -> dict:
     """One work by DOI, arXiv ID or OpenAlex ID: metadata, abstract and open-access link."""
     clients = Clients(transport)
     ids, works, searched, deferred = _work_records(given, clients)
-    record = combine(works, library) if works else None
+    record = keep_given_doi(combine(works, library), given) if works else None
     return {"id": clean(given, 120), "found": record is not None, "work": record,
             "searched": searched, "deferred": deferred}
 

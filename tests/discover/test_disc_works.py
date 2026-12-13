@@ -111,6 +111,45 @@ def test_get_falls_back_to_crossref_when_openalex_has_nothing(cli, use):
     assert out["data"]["work"]["title"] == "Deep learning"
 
 
+def test_get_by_a_publisher_doi_shows_that_doi(cli, use):
+    use(replay())
+    code, out = cli("sources", "get", "10.18653/v1/N19-1423")
+    assert code == 0 and out["data"]["work"]["ids"]["doi"] == "10.18653/v1/n19-1423"
+
+
+def test_get_by_an_arxiv_doi_keeps_the_doi_it_was_asked_for(cli, use):
+    """Regression (dry run, 2026-12-13): `sources get 10.48550/arXiv.<id>` of a preprint gave no DOI at all.
+
+    The arXiv DOI is moved to the arXiv key for matching (identity.normalise_ids), so a preprint
+    with no publisher DOI came back with `ids.doi` missing although it was looked up by DOI.
+    """
+    use(replay())
+    code, out = cli("sources", "get", "10.48550/arXiv.1706.03762")
+    ids = out["data"]["work"]["ids"]
+    assert code == 0 and ids["arxiv"] == "1706.03762"
+    assert ids["doi"] == "10.48550/arxiv.1706.03762"
+    code, by_id = cli("sources", "get", "1706.03762")            # asked by arXiv ID: no DOI is made up
+    assert "doi" not in by_id["data"]["work"]["ids"]
+
+
+def test_get_by_an_arxiv_doi_of_a_published_paper_keeps_it_beside_the_publisher_doi():
+    from disckit import lookup, work
+    from brutal_scholar.sources import ARXIV, OPENALEX
+
+    class Clients:
+        def __init__(self):
+            self.openalex = type("OA", (), {"by_doi": lambda s, doi: lookup(
+                OPENALEX, work(OPENALEX, "A Published Preprint", doi="10.18653/v1/2024.emnlp-main.1",
+                               arxiv="2406.00001", openalex="W1", year=2024))})()
+            self.arxiv = type("AX", (), {"by_id": lambda s, i: lookup(
+                ARXIV, work(ARXIV, "A Published Preprint", arxiv="2406.00001", year=2024))})()
+    ids, works, _searched, _deferred = discover._work_records("10.48550/arXiv.2406.00001", Clients())
+    record = discover.combine(works)
+    discover.keep_given_doi(record, "10.48550/arXiv.2406.00001")
+    assert record["ids"]["doi"] == "10.18653/v1/2024.emnlp-main.1"
+    assert record["ids"]["alt_dois"] == ["10.48550/arxiv.2406.00001"]
+
+
 def test_get_of_an_unknown_id_is_found_false(cli, use):
     use(replay())
     code, out = cli("sources", "get", "10.9999/no-such-doi-fixture-0001")
