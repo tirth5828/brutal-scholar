@@ -22,10 +22,12 @@ selected, so the rule is not to be "improved". tests/scan/test_bakeoff_golden.py
 compares it with a copy of the bake-off's code. Rules, flags and reasons live
 around the rule and never change `Probe.verdict`.
 
-One repair sits on top of the bake-off's title and never touches the verdict: a
+Two repairs sit on top of the bake-off's title and never touch the verdict: a
 title set in small capitals (ICLR style), of which the largest-font rule keeps only
 the full-size capitals, is read whole (`small_caps_title`, title_source
-"pdf-small-caps"). A page without small capitals gets the bake-off's title as before.
+"pdf-small-caps"); and a template's or a venue's boilerplate ("A template for the
+arxiv style" in the metadata, "Preprint. Under review.") is never a title, nor an
+author line (`is_boilerplate_title`). Any other page gets the bake-off's title as before.
 
 THE RULES FILE (`<data>/state/rules.json`, `DataPaths.rules`). A JSON object;
 every key is optional; unknown keys are kept by whoever writes the file and
@@ -657,8 +659,21 @@ def title_from_page(page) -> str:
 
 
 # ---------------------------------------------------------------------------
-# A title set in small capitals (not part of the bake-off; the verdict never depends on it)
+# Repairs to the title (not part of the bake-off; the verdict never depends on them)
 # ---------------------------------------------------------------------------
+# Lines a LaTeX template or a venue puts on page 1 or in the PDF's metadata. Kept small and specific.
+_BOILERPLATE = re.compile(
+    r"a template for the arxiv style"                                  # the arxiv-style template's own title
+    r"|a preprint|preprint\.?(?:\s+(?:under review|work in progress)\.?)?"
+    r"|(?:published|under review) as a (?:conference|workshop) paper at\b.*"
+    r"|proceedings of\b.*", re.I)
+
+
+def is_boilerplate_title(text: str | None) -> bool:
+    """Is this line a template's or a venue's boilerplate ("Preprint. Under review."), never a title?"""
+    return bool(_BOILERPLATE.fullmatch((text or "").strip()))
+
+
 _FULL_SIZE = 0.93            # the bake-off's own cut: text within 7% of the largest size is the title's
 SMALL_CAPS_MIN = 0.6         # small capitals are set at about 0.7 to 0.85 of the capitals' size
 _SAME_LINE_PT = 1.0          # pieces whose heights differ by less than this sit on one line
@@ -821,7 +836,7 @@ def author_lines_from_page(text1: str, title: str, limit: int = AUTHOR_LINES_MAX
     out: list[str] = []
     for ln in lines[start:end]:
         s = ln.strip()
-        if not s or ARXIV_STAMP.search(s):
+        if not s or ARXIV_STAMP.search(s) or is_boilerplate_title(s):
             continue
         if not m and _HEADING_AFTER_FRONT.match(s):
             break
@@ -966,13 +981,15 @@ def _probe(path: Path | str, candidate: Candidate | None) -> Probe:
     whole = small_caps_title(segs1, ok1, height1, t1) if page1 is not None else ""
     if whole:
         title, source = whole, "pdf-small-caps"
+    if is_boilerplate_title(title):
+        title = ""
     font_title = title
     meta_title = ""
     try:
         meta_title = ((reader.metadata.title or "") if reader.metadata else "").strip()[:300]
     except Exception:
         pass
-    if len(title) < 15 and len(meta_title) >= 15:
+    if len(title) < 15 and len(meta_title) >= 15 and not is_boilerplate_title(meta_title):
         title, source = meta_title, "pdf-metadata"
     arxiv_id = arx or (stamp.group(1) if stamp else None)
     ids = Ids(doi=doi.group(1).rstrip(".,;)") if doi else None, arxiv=arxiv_id, acl=acl)

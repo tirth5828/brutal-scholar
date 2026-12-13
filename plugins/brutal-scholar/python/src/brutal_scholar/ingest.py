@@ -542,7 +542,7 @@ class _Run:
         path = cand.path
         ids = normalise_ids(probe.ids)
         title, title_source = (probe.title or "").strip(), probe.title_source or "pdf"
-        if not title and (probe.meta_title or "").strip():
+        if not title and (probe.meta_title or "").strip() and not scan_mod.is_boilerplate_title(probe.meta_title):
             title, title_source = probe.meta_title.strip(), "pdf-metadata"
         if not title:                                      # a file the researcher confirmed, with no title found
             title, title_source = os.path.splitext(os.path.basename(path))[0], "file-name"

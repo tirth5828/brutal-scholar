@@ -303,6 +303,23 @@ def test_flags_and_ids_from_the_file_name_are_recorded(root, paths, probes, libr
     assert entry.files[0].arxiv_version == "v2"
 
 
+@pytest.mark.parametrize("meta_title, title, source", [
+    ("A template for the arxiv style", "rag-end2end", "file-name"),          # the LaTeX template's own title
+    ("Fine-tune the Entire RAG Architecture", "Fine-tune the Entire RAG Architecture", "pdf-metadata"),
+])
+def test_a_template_metadata_title_never_names_an_entry(root, paths, probes, library, meta_title, title, source):
+    make_paper(root / "rag-end2end.pdf", **PAPERS["zebra"])
+
+    def no_title_on_page_1(probe):
+        probe.title, probe.meta_title = "", meta_title
+        return probe
+    probes.override["rag-end2end.pdf"] = no_title_on_page_1
+    run(paths, root)
+    (entry,) = library()
+    assert (entry.title, entry.title_source) == (title, source)
+    assert "template" not in entry.slug
+
+
 def test_a_pdf_for_a_lead_makes_it_a_reference(cli, root, paths, probes, library):
     code, out = cli("add", "arXiv:2501.01234", "--as", "lead", "--offline", "--no-index")
     assert code == 0 and out["data"]["entry"]["kind"] == "lead"
