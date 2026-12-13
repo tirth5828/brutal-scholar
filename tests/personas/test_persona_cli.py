@@ -9,7 +9,7 @@ ADVISOR = """---
 name: my-advisor
 description: brutal-scholar custom persona, a reviewer like my advisor.
 model: sonnet
-tools: Read, Grep, Glob, Bash
+tools: Read, Grep, Glob, Write
 ---
 
 # My advisor
@@ -131,11 +131,11 @@ def test_add_from_stdin_saves_a_custom_persona_that_joins_the_panels(cli, data_d
 
 
 def test_add_fills_in_a_missing_name_and_tools(cli, data_dir, monkeypatch):
-    text = ADVISOR.replace("name: my-advisor\n", "").replace("tools: Read, Grep, Glob, Bash\n", "")
+    text = ADVISOR.replace("name: my-advisor\n", "").replace("tools: Read, Grep, Glob, Write\n", "")
     stdin(monkeypatch, text)
     assert cli("persona", "add", "my-advisor")[0] == 0
     saved = (data_dir / "personas" / "my-advisor.md").read_text(encoding="utf-8")
-    assert saved.startswith("---\nname: my-advisor\n") and "tools: Read, Grep, Glob, Bash" in saved
+    assert saved.startswith("---\nname: my-advisor\n") and "tools: Read, Grep, Glob, Write" in saved
 
 
 def test_add_reads_a_file_too(cli, data_dir, tmp_path):

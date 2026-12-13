@@ -31,7 +31,9 @@ CHAIR = "area-chair"
 PANELS = ("review", "ideas")
 MODELS = ("opus", "sonnet", "haiku", "fable", "inherit")   # fable: optional for the mathematician and area chair (ticket #8)
 IDEA_ROLES = ("propose", "attack", "test")
-TOOLS = "Read, Grep, Glob, Bash"
+# A seat reads the files it is given and writes its answer to the one file the caller names. It runs no
+# command and reaches no network: the caller runs every search and hands the results over as files.
+TOOLS = "Read, Grep, Glob, Write"
 FRONT_KEYS = ("name", "description", "model", "tools")
 # The voting seats a cap removes first. Custom personas with a new name go after all of these:
 # the researcher added them on purpose.
@@ -338,15 +340,15 @@ def load_roster(paths=None, config=None) -> Roster:
     return Roster(personas=personas, origin=origin, problems=problems)
 
 
-def parse_skips(values) -> dict[str, str]:
-    """`--skip name` or `--skip name=why`, repeated. {name: reason}, in the order given."""
+def parse_skips(values, default: str = DEFAULT_SKIP_REASON) -> dict[str, str]:
+    """`--skip name` or `--skip name=why` (or the same for --recuse), repeated. {name: reason}, in order."""
     out: dict[str, str] = {}
     for raw in values or []:
         name, _, why = str(raw).partition("=")
         name = name.strip().lower()
         if not name:
-            raise UsageError(f"--skip {raw!r} names no persona.", "Use --skip <name> or --skip <name>=<why>.")
-        out[name] = " ".join(why.split()) or DEFAULT_SKIP_REASON
+            raise UsageError(f"{raw!r} names no persona.", "Use <name> or <name>=<why>.")
+        out[name] = " ".join(why.split()) or default
     return out
 
 
@@ -358,8 +360,14 @@ def drop_order(voters: list[Persona]) -> list[Persona]:
     return sorted(voters, key=lambda p: rank[p.name])
 
 
-def seat_panel(roster: Roster, panel: str, cap: int | None = None, skips: dict | None = None) -> dict:
-    """Who sits on `panel`: every voter whose lens applies, less the skips, then the cap; the chair always."""
+def seat_panel(roster: Roster, panel: str, cap: int | None = None, skips: dict | None = None,
+               recusals: dict | None = None) -> dict:
+    """Who sits on `panel`: every voter whose lens applies, less the skips and recusals, then the cap.
+
+    The chair always sits. A recusal is a conflict of interest (the persona wrote the candidate's
+    revision under review), recorded apart from a skip (the lens has nothing to check). The chair
+    is never recused: it never writes or revises what it rules on.
+    """
     if panel not in PANELS:
         raise UsageError(f"{panel!r} is not a panel.", "Use --panel review or --panel ideas.")
     members = roster.on_panel(panel)
@@ -369,19 +377,25 @@ def seat_panel(roster: Roster, panel: str, cap: int | None = None, skips: dict |
                       "Remove the custom area-chair persona from the data folder's personas/, or fix its "
                       "panels line.", code="NO_CHAIR")
     voters = [p for p in members if p.voting]
-    notes, skipped = [], []
-    for name, why in (skips or {}).items():
-        if name == chair.name:
-            raise UsageError("The area chair always sits and cannot be skipped.", "Remove that --skip.")
-        if not roster.has(name):
-            raise UsageError(f"--skip names {name!r}, which is not on the roster.",
-                             "See the roster with `brutal-scholar persona list`.")
-        seat = next((p for p in voters if p.name == name), None)
-        if seat is None:
-            notes.append(f"{name} does not sit on the {panel} panel; its --skip changes nothing.")
-            continue
-        voters.remove(seat)
-        skipped.append({"name": name, "reason": why})
+    notes, skipped, recused = [], [], []
+    for flag, given, out in (("--skip", skips, skipped), ("--recuse", recusals, recused)):
+        for name, why in (given or {}).items():
+            if name == chair.name:
+                if flag == "--skip":
+                    raise UsageError("The area chair always sits and cannot be skipped.", "Remove that --skip.")
+                raise UsageError("The area chair always sits and cannot be recused.",
+                                 "The chair never writes or revises a candidate: have the caller or a "
+                                 "general-purpose subagent write the revision, then remove that --recuse.")
+            if not roster.has(name):
+                raise UsageError(f"{flag} names {name!r}, which is not on the roster.",
+                                 "See the roster with `brutal-scholar persona list`.")
+            seat = next((p for p in voters if p.name == name), None)
+            if seat is None:
+                if not any(r["name"] == name for r in skipped + recused):
+                    notes.append(f"{name} does not sit on the {panel} panel; its {flag} changes nothing.")
+                continue
+            voters.remove(seat)
+            out.append({"name": name, "reason": why})
     dropped = []
     if cap is not None and len(voters) > cap:
         gone = {p.name for p in drop_order(voters)[: len(voters) - cap]}
@@ -392,7 +406,8 @@ def seat_panel(roster: Roster, panel: str, cap: int | None = None, skips: dict |
         raise UsageError(f"No voting persona is left on the {panel} panel.",
                          "Skip fewer personas: a panel needs at least one voting seat.")
     return {"panel": panel, "cap": cap, "seats": [p.seat(panel) for p in voters] + [chair.seat(panel)],
-            "chair": chair.name, "voters": len(voters), "skipped": skipped, "dropped": dropped, "notes": notes}
+            "chair": chair.name, "voters": len(voters), "skipped": skipped, "recused": recused,
+            "dropped": dropped, "notes": notes}
 
 
 def parse_cap(value: str) -> int | None:
@@ -403,3 +418,244 @@ def parse_cap(value: str) -> int | None:
         raise UsageError(f"The cap is a whole number of at least 1, or none, not {value!r}.",
                          "For example: brutal-scholar persona cap 4  (or: persona cap none)")
     return int(word)
+
+
+# -- checking a seat's answer file -----------------------------------------------------------------
+# The caller reads a seat's answer from the file it named, never from the seat's message (hand-backs
+# were cut off, or differed from the transcript, in the 2026-12-13 dry run). `check_answer` is the
+# one check: a whole-answer problem (no file, not JSON, not a list, a pair left unjudged) or the
+# items that do not fit, each with its reason, and the exact text to send back on the one retry.
+
+SEVERITIES = ("FATAL", "MAJOR", "MINOR", "UNCERTAIN")       # also the order pooled items are sorted in
+ITEM_KEYS = ("location", "claim", "finding", "severity", "evidence", "fix")
+STANCES = ("support", "challenge")
+PROPOSAL_KEYS = ("title", "question", "change", "first_test", "evidence")
+TITLE_WORDS = 12
+TASKS = {   # task as the prompt names it -> what each element is
+    "review round 1": "item", "ideas attack": "item", "ideas test": "item",
+    "review round 2": "stance", "ideas propose": "proposal", "ideas judge": "judgment",
+    "pool": "pooled", "split": "ruling",
+}
+
+
+def task_name(raw: str) -> str:
+    """`review-round-1`, `Review round 1` and `review round 1` are one task."""
+    name = " ".join(str(raw or "").replace("-", " ").replace("_", " ").lower().split())
+    if name not in TASKS:
+        raise UsageError(f"{raw!r} is not a panel task.", "Use one of: " + ", ".join(TASKS) + ".")
+    return name
+
+
+def _text(value) -> str:
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _missing(el: dict, keys) -> list[str]:
+    return [k for k in keys if k not in el]
+
+
+def _check_item(el: dict) -> list[str]:
+    why = [f"`{k}` is missing" for k in _missing(el, ITEM_KEYS)]
+    why += [f"`{k}` is not text" for k in ITEM_KEYS if k in el and not isinstance(el[k], str)]
+    sev = el.get("severity")
+    if "severity" in el and isinstance(sev, str) and sev.strip() not in SEVERITIES:
+        why.append(f"`severity` is {sev!r}, not one of {', '.join(SEVERITIES)}")
+    if "evidence" in el and isinstance(el["evidence"], str) and not _text(el["evidence"]):
+        why.append("`evidence` is empty")
+    return why
+
+
+def _check_stance(el: dict, ids: list[str] | None, seen: set) -> list[str]:
+    why = [f"`{k}` is missing" for k in _missing(el, ("item", "stance", "evidence"))]
+    item = _text(el.get("item"))
+    if "item" in el and ids is not None and item not in ids:
+        why.append(f"`item` {el.get('item')!r} is not a pooled ID")
+    if "stance" in el and el.get("stance") not in STANCES:
+        why.append(f"`stance` is {el.get('stance')!r}, not support or challenge")
+    if "evidence" in el and not _text(el.get("evidence")):
+        why.append("`evidence` is empty")
+    if item and item in seen:
+        why.append(f"a second stance on {item}")
+    seen.add(item)
+    return why
+
+
+def _check_proposal(el: dict) -> list[str]:
+    why = [f"`{k}` is missing" for k in _missing(el, PROPOSAL_KEYS)]
+    why += [f"`{k}` is empty" for k in PROPOSAL_KEYS if k in el and not _text(el[k])]
+    if len(_text(el.get("title")).split()) > TITLE_WORDS:
+        why.append(f"`title` has more than {TITLE_WORDS} words")
+    return why
+
+
+def _pair_key(el: dict, pairs: list[tuple[str, str]] | None) -> tuple[tuple[str, str] | None, bool]:
+    a, b = _text(el.get("a")), _text(el.get("b"))
+    if pairs is None:
+        return (a, b), False
+    if (a, b) in pairs:
+        return (a, b), False
+    if (b, a) in pairs:
+        return (b, a), True
+    return None, False
+
+
+def _check_judgment(el: dict, pairs, seen: set) -> list[str]:
+    from .tournament import CRITERIA, VERDICTS, count_winner
+    why = [f"`{k}` is missing" for k in _missing(el, ("a", "b", "criteria", "why"))]
+    key, _flip = _pair_key(el, pairs)
+    if key is None:
+        why.append(f"{el.get('a')!r} against {el.get('b')!r} is not one of your pairs")
+    elif key in seen:
+        why.append(f"a second judgment on {key[0]} against {key[1]}")
+    else:
+        seen.add(key)
+    crit = el.get("criteria")
+    if "criteria" in el and not isinstance(crit, dict):
+        why.append("`criteria` is not an object")
+    elif isinstance(crit, dict):
+        gone = [c for c in CRITERIA if c not in crit]
+        if gone:
+            why.append("no verdict on " + ", ".join(gone))
+        bad = [c for c in CRITERIA if c in crit and crit[c] not in VERDICTS]
+        if bad:
+            why.append("verdicts must be a, b or tie: " + ", ".join(f"{c} is {crit[c]!r}" for c in bad))
+        if not gone and not bad and el.get("winner") not in (None, ""):
+            counted = count_winner({c: crit[c] for c in CRITERIA})
+            given = {_text(el.get("a")): "a", _text(el.get("b")): "b"}.get(_text(el.get("winner")), el.get("winner"))
+            if given != counted:
+                why.append(f"`winner` is {el.get('winner')!r} but your criteria give {counted!r}; "
+                           "leave `winner` out (the command computes it)")
+    if "why" in el and not _text(el.get("why")):
+        why.append("`why` is empty")
+    return why
+
+
+def _check_ruling(el: dict, pairs, seen: set) -> list[str]:
+    why = [f"`{k}` is missing" for k in _missing(el, ("a", "b", "winner", "why"))]
+    key, _flip = _pair_key(el, pairs)
+    if key is None:
+        why.append(f"{el.get('a')!r} against {el.get('b')!r} is not a split pair you were given")
+    elif key in seen:
+        why.append(f"a second ruling on {key[0]} against {key[1]}")
+    else:
+        seen.add(key)
+    if "winner" in el and el.get("winner") not in ("a", "b", "tie"):
+        why.append(f"`winner` is {el.get('winner')!r}, not a, b or tie")
+    if "why" in el and not _text(el.get("why")):
+        why.append("`why` is empty")
+    return why
+
+
+def _check_pool(data: list, items: dict | None) -> list[str]:
+    """Whole-answer problems of the chair's pooled list: IDs, fields, coverage of round 1, the fixed order."""
+    problems = []
+    for i, el in enumerate(data):
+        if not isinstance(el, dict):
+            problems.append(f"element {i} is not an object")
+            continue
+        want = f"P{i + 1:02d}"
+        if el.get("id") != want:
+            problems.append(f"element {i} has the id {el.get('id')!r}, not {want} (number them P01, P02, ... "
+                            "in order)")
+        problems += [f"{want}: {w}" for w in _check_item(el)]
+        if not isinstance(el.get("sources"), list) or not el.get("sources"):
+            problems.append(f"{want}: `sources` is missing or empty")
+    ranks = [SEVERITIES.index(el["severity"]) for el in data
+             if isinstance(el, dict) and el.get("severity") in SEVERITIES]
+    if any(x > y for x, y in zip(ranks, ranks[1:])):
+        problems.append("the pooled items are not in the fixed order: FATAL, then MAJOR, MINOR and UNCERTAIN, "
+                        "and within a severity by position in the artifact")
+    if items is not None:
+        given = {(name, i) for name, lst in items.items() for i in range(len(lst or []))}
+        placed: dict = {}
+        for el in data:
+            for s in (el.get("sources") or []) if isinstance(el, dict) else []:
+                if isinstance(s, dict):
+                    key = (s.get("persona"), s.get("index"))
+                    placed[key] = placed.get(key, 0) + 1
+        problems += [f"{p} item {i} sits in no pooled item's sources" for p, i in sorted(given - set(placed))]
+        problems += [f"{p} item {i} sits in {n} pooled items' sources, not one" for (p, i), n in sorted(
+            placed.items(), key=lambda kv: (str(kv[0][0]), str(kv[0][1]))) if n > 1 and (p, i) in given]
+        problems += [f"the sources name {p} item {i}, which round 1 does not have"
+                     for (p, i) in sorted(set(placed) - given, key=lambda k: (str(k[0]), str(k[1])))]
+    return problems
+
+
+def load_answer(path) -> tuple[object, str | None]:
+    """(the parsed answer, None) or (None, the problem). A file wrapped in one ```json fence is read too."""
+    import json
+    from .fsutil import read_text
+    p = Path(path)
+    if not p.is_file():
+        return None, f"there is no answer file at {_posix(p)}: write your answer there"
+    try:
+        text = read_text(p).lstrip("\ufeff").strip()
+    except (OSError, UnicodeDecodeError) as exc:
+        return None, f"the answer file could not be read ({type(exc).__name__})"
+    fence = re.fullmatch(r"```[a-zA-Z]*\s*\n(.*)\n```", text, re.S)
+    if fence:
+        text = fence.group(1)
+    if not text:
+        return None, "the answer file is empty: write a JSON list (`[]` when you found nothing)"
+    try:
+        return json.loads(text), None
+    except ValueError as exc:
+        return None, f"the answer file is not valid JSON ({exc})"
+
+
+def check_answer(task: str, data, *, ids: list[str] | None = None, pairs: list[tuple[str, str]] | None = None,
+                 items: dict | None = None, pooled: list | None = None, seat: str | None = None,
+                 problem: str | None = None) -> dict:
+    """The check of one answer. `kept` holds the elements that fit (round-2 stances marked `own`)."""
+    task = task_name(task)
+    kind = TASKS[task]
+    out = {"task": task, "ok": False, "elements": 0, "kept": [], "rejected": [], "problems": [],
+           "missing_pairs": [], "counts": {}}
+    if problem is None and not isinstance(data, list):
+        problem = "the answer is not a JSON list" + (" (an object was given: put the elements in a list)"
+                                                     if isinstance(data, dict) else "")
+    if problem is not None:
+        out["problems"].append(problem)
+        return _finish(out)
+    out["elements"] = len(data)
+    if kind == "pooled":
+        out["problems"] = _check_pool(data, items)
+        out["kept"] = [] if out["problems"] else list(data)
+        out["counts"] = _severity_counts(data)
+        return _finish(out)
+    seen: set = set()
+    sources = {el.get("id"): {s.get("persona") for s in el.get("sources") or [] if isinstance(s, dict)}
+               for el in pooled or [] if isinstance(el, dict)}
+    for i, el in enumerate(data):
+        if not isinstance(el, dict):
+            out["rejected"].append({"index": i, "reasons": ["not an object"]})
+            continue
+        why = {"item": lambda: _check_item(el), "stance": lambda: _check_stance(el, ids, seen),
+               "proposal": lambda: _check_proposal(el), "judgment": lambda: _check_judgment(el, pairs, seen),
+               "ruling": lambda: _check_ruling(el, pairs, seen)}[kind]()
+        if why:
+            out["rejected"].append({"index": i, "reasons": why})
+            continue
+        if kind == "stance" and seat and pooled is not None:
+            el = {**el, "own": seat in sources.get(_text(el.get("item")), set())}
+        out["kept"].append(el)
+    if kind in ("judgment", "ruling") and pairs is not None:
+        out["missing_pairs"] = [{"a": a, "b": b} for a, b in pairs if (a, b) not in seen]
+    if kind == "item":
+        out["counts"] = _severity_counts(out["kept"])
+    return _finish(out)
+
+
+def _severity_counts(els) -> dict:
+    return {s: sum(1 for e in els if isinstance(e, dict) and e.get("severity") == s) for s in SEVERITIES}
+
+
+def _finish(out: dict) -> dict:
+    out["ok"] = not (out["problems"] or out["rejected"] or out["missing_pairs"])
+    lines = list(out["problems"])
+    lines += [f"element {r['index']}: " + "; ".join(r["reasons"]) for r in out["rejected"]]
+    lines += [f"no judgment on {m['a']} against {m['b']}" for m in out["missing_pairs"]]
+    out["retry"] = None if out["ok"] else (
+        "Your answer file failed the check: " + " | ".join(lines) +
+        ". Write the whole corrected answer, a JSON list, to the same file; keep the elements that were fine.")
+    return out

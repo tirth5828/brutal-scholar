@@ -2,10 +2,14 @@
 
     persona list [--panel review|ideas]          the effective roster
     persona show <name>                          one persona, with the text its subagent is given
-    persona panel --panel P [--skip NAME[=WHY] ...]   the seating after skips and the cap; the chair always sits
+    persona panel --panel P [--skip NAME[=WHY] ...] [--recuse NAME[=WHY] ...]
+                                                 the seating after skips, recusals and the cap; the chair always sits
     persona set-model <name> <model>             an override in config.json (the file's own model clears it)
     persona cap <N|none>                         the most voting seats per panel
     persona add <name> [--from -|FILE] [--replace]   a custom persona into <data>/personas/
+    persona check <file> --task T [--ids|--pooled|--pairs|--items|--seat]
+                                                 a seat's answer file against its task: what to keep, what
+                                                 to reject and why, and the exact retry message
 """
 from ._stub import actions
 
@@ -23,6 +27,16 @@ def register(sub, common):
     pa.add_argument("--panel", choices=("review", "ideas"), required=True)
     pa.add_argument("--skip", action="append", default=[], help="a persona whose lens has nothing to check "
                     "(NAME, or NAME=why; repeatable)")
+    pa.add_argument("--recuse", action="append", default=[], help="a persona that wrote the revision under "
+                    "review (NAME, or NAME=why; repeatable); never the area chair")
+    ck = s.add_parser("check", parents=[common], help="check a seat's answer file")
+    ck.add_argument("file", help="the answer file the seat wrote")
+    ck.add_argument("--task", required=True, help="the seat's task, e.g. review-round-1, ideas-judge, pool")
+    ck.add_argument("--ids", help="round 2: the pooled IDs, comma-separated")
+    ck.add_argument("--pooled", help="round 2: a JSON file with the pooled list (or panel-round1.json)")
+    ck.add_argument("--seat", help="round 2: the seat's name, to mark its stances on its own items")
+    ck.add_argument("--pairs", help="ideas judge and split: the seat's pairs, as c1:c2,c3:c4")
+    ck.add_argument("--items", help="pool: a JSON file of the round-1 items by persona (or panel-round1.json)")
     sm = s.add_parser("set-model", parents=[common])
     sm.add_argument("name")
     sm.add_argument("model", choices=MODELS)
@@ -120,8 +134,65 @@ def _cap(args, ctx) -> dict:
             "seated": {panel: n if cap is None else min(n, cap) for panel, n in voters.items()}}
 
 
+def _json_file(path: str, what: str):
+    from pathlib import Path
+
+    from ..errors import UsageError
+    from ..fsutil import read_json
+    p = Path(path).expanduser()
+    try:
+        data = read_json(p, default=None)
+    except ValueError as exc:
+        raise UsageError(f"{what} {path} is not JSON: {exc}", "Pass the JSON file the panel wrote.") from None
+    if data is None:
+        raise UsageError(f"{what} {path} does not exist.", "Pass the JSON file the panel wrote.")
+    return data
+
+
+def _check(args, ctx) -> dict:
+    """A seat's answer file against its task. Needs no data folder: it reads only the files named."""
+    from ..errors import UsageError
+    from ..personas import check_answer, load_answer, task_name
+    task = task_name(args.task)
+    data, problem = load_answer(args.file)
+    ids = [x.strip() for x in args.ids.split(",") if x.strip()] if args.ids else None
+    pooled = None
+    if args.pooled:
+        raw = _json_file(args.pooled, "--pooled")
+        pooled = raw.get("pooled") if isinstance(raw, dict) else raw
+        if not isinstance(pooled, list):
+            raise UsageError("--pooled holds no pooled list.", "Pass panel-round1.json or a JSON list of pooled items.")
+        ids = [str(x.get("id")) for x in pooled if isinstance(x, dict)]
+    pairs = None
+    if args.pairs:
+        pairs = []
+        for raw in args.pairs.split(","):
+            a, sep, b = raw.strip().partition(":")
+            if not sep or not a.strip() or not b.strip():
+                raise UsageError(f"--pairs has {raw!r}, not a:b.", "Give the pairs as c1:c2,c3:c4.")
+            pairs.append((a.strip(), b.strip()))
+    items = None
+    if args.items:
+        raw = _json_file(args.items, "--items")
+        items = raw.get("items") if isinstance(raw, dict) and isinstance(raw.get("items"), dict) else raw
+        if not isinstance(items, dict):
+            raise UsageError("--items holds no round-1 items by persona.",
+                             'Pass panel-round1.json or {"<persona>": [items]}.')
+    if task == "review round 2" and ids is None:
+        raise UsageError("Round 2 is checked against the pooled IDs.", "Add --pooled <file> or --ids P01,P02.")
+    if task in ("ideas judge", "split") and pairs is None:
+        raise UsageError(f"{task} is checked against the seat's pairs.", "Add --pairs c1:c2,c3:c4.")
+    if task == "pool" and items is None:
+        raise UsageError("The pool is checked against the round-1 items.", "Add --items <file>.")
+    out = check_answer(task, data, ids=ids, pairs=pairs, items=items, pooled=pooled, seat=args.seat,
+                       problem=problem)
+    return {"file": str(args.file).replace("\\", "/"), **out}
+
+
 def run(args, ctx):
     from ..personas import parse_skips, seat_panel
+    if args.action == "check":
+        return _check(args, ctx)
     if args.action == "add":
         return _add(args, ctx)
     if args.action == "set-model":
@@ -134,7 +205,8 @@ def run(args, ctx):
                 "personas": [p.summary() for p in roster.on_panel(args.panel)], "problems": roster.problems}
     if args.action == "show":
         return roster.get(args.name.strip()).view()
-    seating = seat_panel(roster, args.panel, cfg.panel_cap, parse_skips(args.skip))
+    seating = seat_panel(roster, args.panel, cfg.panel_cap, parse_skips(args.skip),
+                         parse_skips(args.recuse, "the persona wrote the revision under review"))
     for note in seating["notes"]:
         ctx.warn(note)
     return seating
