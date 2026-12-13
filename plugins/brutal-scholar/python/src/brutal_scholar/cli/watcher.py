@@ -6,9 +6,10 @@
     watcher status                     the folders watched, the last pass and what it found
 
 A pass is what a scheduled task runs. Nothing here creates a scheduled task; the
-library-watch skill sets one up only after the user says yes.
+library-watch skill sets one up only after the user says yes. The work is in
+`brutal_scholar.watcher`; the report holds paths, file names and counts, never document text.
 """
-from ._stub import actions, pending
+from ._stub import actions
 
 
 def register(sub, common):
@@ -21,4 +22,12 @@ def register(sub, common):
 
 
 def run(args, ctx):
-    pending("watcher", args.action)
+    from .. import watcher
+    from ..config import load_config
+    paths = ctx.paths()
+    cfg = load_config(paths)
+    if args.action == "status":
+        return watcher.status(paths, cfg)
+    data = watcher.run_pass(paths, cfg, dry_run=args.dry_run, say=ctx.progress, warn=ctx.warn)
+    data.pop("warnings", None)                 # already in the envelope's warnings; the state file keeps them
+    return data
