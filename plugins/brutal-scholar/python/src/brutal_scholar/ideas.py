@@ -468,7 +468,10 @@ class Pending:
 
 
 def split_capture(raw: bytes) -> tuple[dict, bytes]:
-    """(front matter, the seed's bytes). A file without a front matter mapping is all seed."""
+    """(front matter, the seed's bytes). A file without a front matter mapping is all seed.
+
+    One blank line after the closing `---` separates the front matter from the seed, as in any
+    record: it is not part of the seed. A second blank line is the seed's own and is kept."""
     m = _FRONT.match(raw)
     if not m:
         return {}, raw
@@ -478,16 +481,21 @@ def split_capture(raw: bytes) -> tuple[dict, bytes]:
         return {}, raw
     if not isinstance(meta, dict):
         return {}, raw
-    return meta, raw[m.end():]
+    seed = raw[m.end():]
+    if seed.startswith(b"\r\n"):
+        seed = seed[2:]
+    elif seed.startswith(b"\n"):
+        seed = seed[1:]
+    return meta, seed
 
 
 def capture(paths: DataPaths, text: str, via: str, now: datetime) -> dict:
-    """One file in inbox/, holding the seed exactly as given under a two-line front matter."""
+    """One file in inbox/: a two-line front matter, one blank line, then the seed exactly as given."""
     if text is None or not text.strip():
         raise UsageError("There is nothing to capture.", "Pass the seed as text, or - to read it from standard input.")
     if via not in CAPTURE_VIA:
         raise UsageError(f"{clean(via, 20)!r} is not a capture channel.", "Use one of: " + ", ".join(CAPTURE_VIA) + ".")
-    head = dump_record({"captured": iso_exact(now), "via": via})
+    head = dump_record({"captured": iso_exact(now), "via": via}) + "\n"
     stamp = now.astimezone().strftime("%Y%m%d-%H%M%S")
     for _ in range(64):
         path = paths.inbox / f"{stamp}-{secrets.token_hex(2)}.md"
