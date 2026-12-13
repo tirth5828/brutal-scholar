@@ -677,6 +677,7 @@ def is_boilerplate_title(text: str | None) -> bool:
 _FULL_SIZE = 0.93            # the bake-off's own cut: text within 7% of the largest size is the title's
 SMALL_CAPS_MIN = 0.6         # small capitals are set at about 0.7 to 0.85 of the capitals' size
 _SAME_LINE_PT = 1.0          # pieces whose heights differ by less than this sit on one line
+_TITLE_LINES_MAX = 4         # a title in the largest size on more lines than this is body text
 _LONE_CAPITAL = re.compile(r"(?:^|[^\w])[A-Z]$")
 
 
@@ -713,9 +714,17 @@ def _title_line_pieces(segs, ok: bool, height: float) -> tuple[list[tuple[float,
     if not sized:
         return [], 0.0
     full = max(s[0] for s in sized)
-    lines = [y for size, y, _t in top if size >= full * _FULL_SIZE]
-    return [s for s in top if s[0] >= full * SMALL_CAPS_MIN
-            and any(abs(s[1] - y) < _SAME_LINE_PT for y in lines)], full
+    lines: list[float] = []
+    for y in sorted(y for size, y, _t in top if size >= full * _FULL_SIZE):
+        if not lines or y - lines[-1] >= _SAME_LINE_PT:
+            lines.append(y)
+    if len(lines) > _TITLE_LINES_MAX:               # the largest size is body text here, not a title
+        return [], 0.0
+
+    def on_a_title_line(y: float) -> bool:
+        i = bisect.bisect_left(lines, y)
+        return any(abs(lines[k] - y) < _SAME_LINE_PT for k in (i - 1, i) if 0 <= k < len(lines))
+    return [s for s in top if s[0] >= full * SMALL_CAPS_MIN and on_a_title_line(s[1])], full
 
 
 def _spaced_as_on_page(cased: list[tuple[str, bool, float]], text1: str) -> str:

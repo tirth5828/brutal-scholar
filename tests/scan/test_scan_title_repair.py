@@ -61,6 +61,8 @@ def test_an_ordinary_title_is_left_to_the_largest_font_rule(page):
     [(17.2, 700.0, "Telemetry Collars for Herds"), (13.8, 700.0, "A")],
     # smaller capitals on another line are an author line or a heading, not part of the title
     [(17.2, 700.0, "Telemetry Collars for Herds"), (13.8, 680.0, "ADA EXAMPLE")],
+    # the largest size runs on for more lines than a title has: body text, with an acronym set smaller
+    [(17.2, 700.0 - 20 * i, f"Line {i} of a page printed large") for i in range(6)] + [(13.8, 700.0, "NASA")],
 ])
 def test_text_that_is_not_small_capitals_is_not_repaired(pieces):
     segs = [(size, y, text, False) for size, y, text in pieces]
