@@ -83,8 +83,8 @@ def _get(transport, url: str, purpose: str):
                       code="ZOTERO_API_OFF")
     if r.status == 404:
         raise NotFound("Zotero answered, but not at its local API.",
-                       "The local API needs Zotero 7 or later: update Zotero, then " + TURN_ON[0].lower() + TURN_ON[1:],
-                       code="ZOTERO_NO_LOCAL_API")
+                       "The local API needs Zotero 7 or later: update Zotero, then in Zotero open Settings > "
+                       f'Advanced and tick "{SETTING}". Then run the command again.', code="ZOTERO_NO_LOCAL_API")
     if not 200 <= r.status < 300:
         raise BSError(f"Zotero's local API answered with status {r.status}.",
                       "Restart Zotero and run the command again.", code="ZOTERO_ERROR")
@@ -142,7 +142,8 @@ def status(paths: DataPaths, transport=None) -> dict:
 
 def _doi(d: dict) -> str | None:
     for raw in (d.get("DOI"), *(_EXTRA_DOI.findall(str(d.get("extra") or ""))), d.get("url")):
-        doi = normalise_doi(raw) if raw and ("doi" in str(raw).lower() or str(raw).strip().startswith("10.")) else None
+        looks = raw and ("doi" in str(raw).lower() or str(raw).strip().startswith("10."))
+        doi = normalise_doi(raw) if looks else None
         if doi:
             return doi
     return None
@@ -199,7 +200,7 @@ def _local_pdf(raw: dict) -> tuple[str | None, str]:
         p = Path(c).expanduser()
         if p.is_absolute() and p.is_file():
             return str(p.resolve()).replace("\\", "/"), ""
-    return None, "not attached: the PDF is not on this computer"
+    return None, "not attached: Zotero reports no copy of the PDF on this computer"
 
 
 def _children_pdf(transport, raw: dict) -> tuple[str | None, str]:
@@ -387,6 +388,7 @@ def import_items(paths: DataPaths, cfg: Config, transport=None, *, collection: s
             out["would_import"] += 1
             report({**row, "outcome": "would-import"})
             return
+        path, why = _children_pdf(t, raw)          # asked first: if Zotero stops now, no entry is left without its PDF
         entry = _new_entry(zkey, m, cfg, run.localbib)
         if twin:
             entry.provenance["possible_duplicate_of"] = twin
@@ -397,7 +399,6 @@ def import_items(paths: DataPaths, cfg: Config, transport=None, *, collection: s
         row.update(outcome="imported", entry=entry.id, kind=entry.kind)
         if twin:
             row["possible_duplicate_of"] = twin
-        path, why = _children_pdf(t, raw)
         if path:
             try:
                 row["pdf"] = _attach_pdf(run, entry, path)
