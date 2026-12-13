@@ -25,7 +25,9 @@ COMMANDS = ("version", "doctor", "config", "models", "scan", "ingest", "add", "e
             "quarantine", "resolve", "index", "search",
             # contracts-v2: the shared core, both paths, the board and the rest of v1
             "sources", "venue", "persona", "tournament", "review", "idea", "project", "experiment", "board",
-            "demo", "submission", "collab")
+            "demo", "submission", "collab",
+            # contracts-v3: library extras
+            "card", "graph", "watcher", "zotero", "mcp")
 
 
 class Context:

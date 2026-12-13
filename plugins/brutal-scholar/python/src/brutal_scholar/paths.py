@@ -99,6 +99,10 @@ class DataPaths:
     @property
     def ingest_lock(self) -> Path: return self.state / "ingest.lock"     # one ingest at a time; holds the owner's PID
     @property
+    def card_log(self) -> Path: return self.state / "cards.jsonl"        # one line per card saved: entry, date
+    @property
+    def watcher_state(self) -> Path: return self.state / "watcher.json"  # the last pass: when, what it found
+    @property
     def logs(self) -> Path: return self.root / "logs"
     @property
     def outbound_log(self) -> Path: return self.logs / "outbound.jsonl"  # every request that left

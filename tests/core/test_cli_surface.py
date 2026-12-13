@@ -4,7 +4,7 @@ import pytest
 from brutal_scholar.cli import COMMANDS, main
 
 NEW = ("sources", "venue", "persona", "tournament", "review", "idea", "project", "experiment", "board",
-       "demo", "submission", "collab")
+       "demo", "submission", "collab", "card", "graph", "watcher", "zotero", "mcp")
 
 CALLS = [
     "sources search attention --source openalex --source arxiv -k 5 --year 2019-2023 --purpose r1 --embargo",
@@ -38,6 +38,11 @@ CALLS = [
     "submission start d.pdf --venue iclr --year 2027", "submission check s", "submission build s --override",
     "collab team add t --name T --project p", "collab team list", "collab person add a@b.c --name A --team t",
     "collab sent --limit 5", "collab log-send --from -",
+    "card queue -n 5", "card budget", "card save e-1 --from -", "card show e-1",
+    "graph refs e-1 --refresh", "graph cited-by e-1 -k 10", "graph among e-1",
+    "watcher run --once --dry-run", "watcher status",
+    "zotero status", "zotero import --collection ABC --limit 5 --dry-run",
+    "mcp serve", "mcp config",
 ]
 
 

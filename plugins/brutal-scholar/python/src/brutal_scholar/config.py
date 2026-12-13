@@ -41,6 +41,8 @@ class Config:
     drop_folder: str = ""                                # where the phone drops captured seeds
     capture_channel: str = ""                            # shortcut | remote | email | chat
     review_embargo_default: bool = False                 # a new review is library-only unless told otherwise
+    # -- library extras (contracts-v3) ------------------------------------------
+    card_daily_budget: int = 10                          # summary cards written per day, own papers first
 
     def to_dict(self) -> dict:
         return asdict(self)
