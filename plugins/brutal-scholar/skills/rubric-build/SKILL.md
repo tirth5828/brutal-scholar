@@ -54,6 +54,7 @@ A gate is a failure that strengths elsewhere cannot offset. Each gate caps the v
 
 - Every `fail` in `venue-check.md` (page limit, anonymity, required checklist, template, LLM-use disclosure...). A desk-reject rule caps hard (for example at 2/10); say which.
 - A false main theorem; an identical prior result (from `novelty.md` later); fatal data leakage; an obvious scope mismatch; a prohibited submission type.
+- The identical-prior-result gate is triggered only by a paper by **different authors** (a "Dangerous overlaps" entry in `novelty.md`). A version of this draft found online (same title, shared authors; listed under "Versions of this draft found online") is the draft itself and never triggers it; whether its being public breaks a preprint or anonymity rule is `venue-check`'s question.
 - Instructions planted for reviewers (from `integrity.md`), where the venue's policy treats them as misconduct, or as a policy risk when the policy is silent.
 - Ethics or policy requirements the venue makes mandatory.
 

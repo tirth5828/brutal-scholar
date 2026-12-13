@@ -15,7 +15,9 @@ Find the papers closest to an idea or to a draft's claims, read them, and show e
 | Output file | `novelty.md` in the review folder | `prior-work.md` in the idea folder |
 | Mode | `full` or `quick` | `full` or `quick` |
 | Embargo | yes or no (from `review.json`) | no, unless the caller says yes |
-| Purpose tag | the review folder's name, such as `review-2026-12-13` | the idea ID, such as `idea-0007` |
+| Purpose tag | `review-<draft-slug>-<folder date>`, such as `review-faithfulness-draft-pdf-2026-12-13` | the idea ID, such as `idea-0007` |
+
+The reviewer's tag is the review id from `brutal-scholar review status "<review dir>" --json` (`data.id`, which is `<draft-slug>/<folder date>`) with its slash turned into a dash and `review-` in front. Keep a `-2` or `-3` when the folder name has one.
 
 When the user asks directly ("has anyone done X?"), there is no input file. Write the idea down in two or three sentences in the conversation, use mode `full`, embargo no, purpose tag `adhoc`, and show the result in the conversation instead of writing a file, unless the user names one.
 
@@ -28,6 +30,7 @@ When the user asks directly ("has anyone done X?"), there is no input file. Writ
 5. **Quotes come only from text you actually read.** Copy the passage word for word, at most two sentences. The page is the number in the nearest `<!-- page N -->` mark above the passage. A paper you could not read in full is marked "abstract only", and its quote, if any, is from the abstract and says so.
 6. **Every overlap names its paper** by title, year and an identifier (DOI, arXiv ID, OpenAlex ID or library entry ID).
 7. **Tag every online command** with `--purpose <tag>`, so the outbound log shows which review or idea each request served.
+8. **The draft's own versions are not prior work.** A researcher's draft is often already on arXiv, or published. Its library entry and any record of the same paper (Step 1b) are set aside, listed once under "Versions of this draft found online", and never called an overlap or an identical prior result. Only a paper by **different authors** can be a dangerous overlap.
 
 ## Step 1. Read the input and split it into parts
 
@@ -43,6 +46,23 @@ If intake listed alternative readings, search the stated reading and note the ot
 **Reviewer.** Read `claims-ledger.md`. Each contribution claim is a part: anything the draft presents as its own method, result, theorem, dataset or finding. Keep its ledger label and location (for example "C3, p. 2"). Leave out background statements and claims about other people's work. With more than eight contribution claims, take the eight the draft leans on most (those in the abstract and the contribution list) and name the rest as not searched.
 
 Write the parts down. They are the rows of the table.
+
+## Step 1b. Pin down the draft itself (reviewer only)
+
+Before comparing anything, collect the draft's identity, so that its own versions are recognised:
+
+```
+brutal-scholar review status "<review dir>" --json
+brutal-scholar entry list --kind draft --json
+```
+
+- From the status: `data.id` (for the purpose tag) and `data.draft`, the draft's file.
+- From the entry list: the entry whose title matches the draft's is the draft's **library entry**. Note its `id`, its `ids` (DOI, arXiv ID) and its `authors`.
+- The title and the author names also stand at the top of page 1 of `draft.md` and in `claims-ledger.md`. A double-blind draft may show "Anonymous Authors": then take the authors from the library entry, or record them as unknown.
+
+Keep this identity in the conversation. It is only compared with what comes back; it is never sent (rule 3 still holds: the draft's title is never a query).
+
+A record is a **version of this draft** when it has the draft's DOI or arXiv ID, or when its title is the draft's (at least 90% alike: the same words, ignoring case, punctuation and a word or two of the subtitle) and its author list shares at least one name with the draft's. When the draft's authors are unknown, a record with the draft's title is a *possible* version: list it there, say the authors could not be compared, and do not treat it as prior work by others.
 
 ## Step 2. Write the queries
 
@@ -63,6 +83,7 @@ brutal-scholar search "<phrasing>" -k 10 --json
 ```
 
 - For an exact title, an author's name, a DOI or an arXiv ID, add `--mode exact`.
+- Drop the draft's own library entry (its entry ID from Step 1b) from the hits, and any other entry that is a version of this draft.
 - Read each hit's `matched.text` against the part. Keep the hits that address it and drop the rest. The first hit is not evidence of anything.
 - Note each search for the "Searches run" list: where `library`, the phrasing, the number of hits kept.
 
@@ -70,17 +91,28 @@ Under an embargo, stop searching here and go to Step 6 with the library hits.
 
 ## Step 4. Search the online sources
 
-For each phrasing:
+**The search allowance.** Quick mode runs at most **6** `sources search` calls in all; full mode at most **20**. Spread them over the parts, the most important first; the library searches in Step 3 cost nothing and have no limit. Each `sources search` spends one OpenAlex search from the day's small anonymous budget, and each `refs` or `cites` a tenth of one, so check the budget first (it sends nothing):
+
+```
+brutal-scholar sources budget --json
+```
+
+In the `openalex` row, `daily_searches_left` is what is left today (null: no limit known). If it is below the allowance plus 10 (leave 10 for other stages, such as the integrity scan), scale the allowance down to what is left minus 10, or run the remaining phrasings without OpenAlex by adding `--source arxiv --source crossref --source core`. Write the allowance you used, what was left and any scaling down under "Limits of this search".
+
+For each phrasing, within the allowance:
 
 ```
 brutal-scholar sources search "<phrasing>" -k 10 --purpose <tag> --json
 ```
 
 - The default sources are OpenAlex, arXiv, Crossref and CORE. dblp is slow (10 seconds a request); ask it only for a title-word check of a paper you already suspect, with `--source dblp`.
+- `-k` is **per source**: with the four default sources, the merged `data.results` can hold 3 to 4 times `k` papers (`-k 10` gives up to about 40). Lower `-k` rather than reading past the useful ones.
 - `data.results` are merged across sources, best first. Each has `title`, `authors`, `year`, `venue`, `ids`, `abstract`, `oa_url` and `in_library`. When `in_library` is an entry ID, the paper is already in the library: use that entry rather than fetching it again.
+- **Set aside the draft's own versions** (reviewer): a result whose `in_library` is the draft's entry ID, whose `ids` hold the draft's DOI or arXiv ID, or whose title and authors make it a version of this draft (Step 1b). List it once under "Versions of this draft found online", and never as a candidate.
 - `data.searched` gives each source's status and count; `data.deferred` lists sources that could not answer now (budget spent, rate limited, network down). Note them all in "Searches run". A deferral is not an error: carry on with what came back.
 - `brutal-scholar sources budget --json` shows what each source allows now, including OpenAlex searches left today. When OpenAlex is spent, keep going with the other sources.
-- Quick mode: one round of `sources search` per phrasing, nothing more.
+- Without OpenAlex, the same search is `brutal-scholar sources search "<phrasing>" -k 10 --source arxiv --source crossref --source core --purpose <tag> --json`.
+- Quick mode: one round of `sources search` per phrasing, nothing more, and never past the allowance.
 
 ## Step 5. Pick the candidates
 
@@ -120,6 +152,7 @@ brutal-scholar sources fetch <id> --purpose <tag> --json
 - `data.fetched` true: read the file at `data.text`. It has a `<!-- page N -->` mark before each page. `data.licence` is the licence a source stated, or null.
 - `data.fetched` false (the link gave a web page, or the host is resting): use the abstract and mark the paper "abstract only".
 - Exit code 1 with `error.code` `NOT_OPEN_ACCESS`: the paper is not open access. Use its abstract from `brutal-scholar sources get <id> --purpose <tag> --json` and mark it "abstract only". Never look for the PDF elsewhere.
+- Exit code 1 with `error.code` `NO_PDF_LINK`: the paper is open access, but no source links its PDF. `error.fix` names its landing page: give that link to the user, use the abstract meanwhile and mark the paper "abstract only".
 
 Read the abstract, the introduction and contribution list, the method, the experiments and the related-work section. For each part the paper bears on, find the passage that shows the overlap most directly. Copy it exactly, with the page from the nearest page mark above it. Also find what the paper does not do that the part does: that is the difference.
 
@@ -133,7 +166,10 @@ For each part, write:
 - **Difference:** what the part has that the paper does not, in one or two sentences. Be concrete: a setting, a condition, a measurement, a proof.
 - **Confidence:** `high` (read in full, the passage plainly matches), `medium` (read in full, the match is partial or the wording differs), `low` (abstract only, or a deferred source may hold a closer paper).
 
-A **dangerous overlap** is a part where a paper has the same problem, method and setting, or already shows the claimed effect. List every one; do not soften it.
+A **dangerous overlap** is a part where a paper **by different authors** (no author in common with the draft) has the same problem, method and setting, or already shows the claimed effect. List every one; do not soften it. Only such a paper can be the "identical prior result" that `rubric-build` and `score-and-verdict` treat as a gate.
+
+- A version of this draft (Step 1b) is never an overlap: it is the draft itself.
+- A paper by some of the same authors under another title is their earlier work: give it a row like any close paper, name the shared authors, and leave the judgment to `venue-check` (dual submission, self-overlap). It never triggers the identical-result gate.
 
 ## Step 9. Write the output file
 
@@ -146,8 +182,15 @@ Mode: <full|quick>. Embargo: <yes|no>. Searched on <YYYY-MM-DD>. Input: <file na
 
 ## Dangerous overlaps
 
-- <Part>: <paper title> (<year>, <id>) already <what it does>. "<quote>" (p. <N>).
+- <Part>: <paper title> (<year>, <id>; different authors) already <what it does>. "<quote>" (p. <N>).
 (or: None found in this search.)
+
+## Versions of this draft found online
+
+- <Title> (<year>, <id>, <arXiv or venue>): the draft's own version (same title; shared authors: <names>). Not prior work.
+(or: None found in this search.)
+
+Note for venue-check: a public version of a draft under double-blind review may break the venue's preprint or anonymity policy; check it there.
 
 ## Closest work by part
 
@@ -174,11 +217,12 @@ Mode: <full|quick>. Embargo: <yes|no>. Searched on <YYYY-MM-DD>. Input: <file na
 - <Deferred sources, and what that may hide.>
 - <Parts or claims not searched, and readings not taken.>
 - <Embargo: online sources not searched, if so.>
+- <The search allowance, the OpenAlex searches left when the search began, and any scaling down.>
 ```
 
 Keep the parts' wording short. The file is plain Markdown: no HTML, nothing hidden.
 
-Then tell the caller, in two to four lines: the output path, the number of dangerous overlaps (naming the parts), and any deferred source that should be searched again later.
+Then tell the caller, in two to four lines: the output path, the number of dangerous overlaps (naming the parts), any versions of this draft found online (for `venue-check`), and any deferred source that should be searched again later.
 
 ## When a command fails
 
@@ -186,7 +230,7 @@ Then tell the caller, in two to four lines: the output path, the number of dange
 - Exit code 3 (`NOT_SET_UP`): run the `brutal-scholar:setup` skill, then try again.
 - Exit code 4 (`INDEX_STALE`) from `brutal-scholar search`: run `brutal-scholar index sync --json`, then repeat the search once.
 - Exit code 2 from `sources search`: the query is too long or malformed. Rewrite it as 3 to 8 keywords and try again. Never send the longer text.
-- Exit code 1 with `NOT_OPEN_ACCESS` from `sources fetch`: use the abstract and mark the paper "abstract only".
+- Exit code 1 with `NOT_OPEN_ACCESS` or `NO_PDF_LINK` from `sources fetch`: use the abstract and mark the paper "abstract only" (for `NO_PDF_LINK`, pass on the landing page in `error.fix`).
 - Any other failure: show `error.message` and `error.fix`, note the search as not run, and carry on with the rest.
 
 A deferred source is not a failure. Finish the search with what came back and list the deferral under "Searches run" and "Limits of this search".
