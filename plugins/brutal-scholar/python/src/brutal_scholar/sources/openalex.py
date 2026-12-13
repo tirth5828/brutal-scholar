@@ -1,9 +1,11 @@
-"""OpenAlex: a work by DOI or by OpenAlex ID, and title search. WORKSTREAM C owns this file.
+"""OpenAlex: a work by DOI or by OpenAlex ID, title and topic search, references and citing works.
+
+WORKSTREAM C owns this file; workstream A added `topic_search`, `references` and `citing`.
 
 No key and no email are sent, so requests draw on the small daily budget every
-anonymous IP gets. ID and DOI lookups are free; a search costs $0.001. `search`
-asks the transport what is left first and answers `deferred` without a request
-when the day's searches are spent.
+anonymous IP gets. ID and DOI lookups are free; a search costs $0.001 and a filter
+query (references, citing works) $0.0001. Every paid call asks the transport what
+is left first and answers `deferred` without a request when the day's budget is spent.
 """
 from __future__ import annotations
 
@@ -134,3 +136,53 @@ class OpenAlexClient:
             return Lookup("deferred", reason="unexpected answer", source=OPENALEX)
         works = [w for w in (parse_work(r) for r in data["results"]) if w is not None]
         return Lookup("ok" if works else "not_found", works, source=OPENALEX, from_cache=response.from_cache)
+
+    # -- topic search and the citation graph (workstream A) ---------------------
+    def topic_search(self, query: str, per_page: int = 10, years: tuple[int, int] | None = None) -> Lookup:
+        """Works about these words, OpenAlex's relevance order. Costs one search: deferred when none is left."""
+        words = query_words(query)
+        if not words:
+            return Lookup("error", reason="empty query", source=OPENALEX)
+        left = self.searches_left()
+        if left is not None and left <= 0:
+            return Lookup("deferred", reason="budget spent for today", source=OPENALEX)
+        span = f"&filter=publication_year:{int(years[0])}-{int(years[1])}" if years else ""
+        return self._list(f"{BASE}/works?search={urllib.parse.quote(words, safe='')}{span}"
+                          f"&per_page={_page(per_page)}&select={SELECT}", "openalex: topic search")
+
+    def references(self, work_id: str, per_page: int = 25) -> Lookup:
+        """The works this one cites (its `referenced_works`), most cited first. One filter query."""
+        return self._graph("cited_by", work_id, per_page, "openalex: references")
+
+    def citing(self, work_id: str, per_page: int = 25) -> Lookup:
+        """The works that cite this one, most cited first. One filter query."""
+        return self._graph("cites", work_id, per_page, "openalex: citing works")
+
+    def _graph(self, name: str, work_id: str, per_page: int, purpose: str) -> Lookup:
+        m = _WORK_ID.search((work_id or "").strip())
+        if not m:
+            return Lookup("error", reason="not an OpenAlex work ID", source=OPENALEX)
+        left = self.searches_left()
+        if left is not None and left <= 0:
+            return Lookup("deferred", reason="budget spent for today", source=OPENALEX)
+        return self._list(f"{BASE}/works?filter={name}:{m.group(1).upper()}&sort=cited_by_count:desc"
+                          f"&per_page={_page(per_page)}&select={SELECT}", purpose)
+
+    def _list(self, url: str, purpose: str) -> Lookup:
+        response = self.transport.get(url, accept="application/json", purpose=purpose)
+        bad = answer(response, OPENALEX)
+        if bad is not None:
+            return bad
+        data = response.json()
+        if not isinstance(data, dict) or not isinstance(data.get("results"), list):
+            return Lookup("deferred", reason="unexpected answer", source=OPENALEX)
+        works = [w for w in (parse_work(r) for r in data["results"]) if w is not None]
+        total = (data.get("meta") or {}).get("count")
+        lookup = Lookup("ok" if works else "not_found", works, source=OPENALEX, from_cache=response.from_cache)
+        lookup.total = total if isinstance(total, int) else None     # how many OpenAlex has in all
+        return lookup
+
+
+def _page(per_page: int) -> int:
+    """OpenAlex serves 1 to 200 records a page."""
+    return max(1, min(200, int(per_page)))

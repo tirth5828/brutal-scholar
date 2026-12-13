@@ -57,6 +57,12 @@ def test_planted_key_and_proxy_are_never_read_or_sent(planted_env, paths, clock)
     assert SECRET not in on_disk and PROXY not in on_disk
 
 
+def _any_url(url, *, resolve=True):
+    """These tests reach a server on this machine (or a reserved address) on purpose. The
+    public-address guard that would refuse them is tested in tests/discover/test_disc_guard.py."""
+    return None
+
+
 class _Echo(http.server.BaseHTTPRequestHandler):
     seen: list = []
 
@@ -79,7 +85,7 @@ def test_real_urllib_path_ignores_proxy_variables_and_sends_no_secret(planted_en
     server = socketserver.TCPServer(("127.0.0.1", 0), _Echo)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        t = HttpTransport(paths, config=Config(), timeout=10, max_attempts=1)
+        t = HttpTransport(paths, config=Config(), timeout=10, max_attempts=1, url_guard=_any_url)
         r = t.get(f"http://127.0.0.1:{server.server_address[1]}/works/W1?select=id", purpose="loopback")
     finally:
         server.shutdown()
@@ -124,7 +130,7 @@ def test_redirects_are_followed_but_never_to_another_scheme_or_a_url_with_a_key(
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{server.server_address[1]}"
     try:
-        t = HttpTransport(paths, timeout=10, max_attempts=1, sleep=lambda s: None)
+        t = HttpTransport(paths, timeout=10, max_attempts=1, sleep=lambda s: None, url_guard=_any_url)
         good = t.get(base + "/good")
         ftp = t.get(base + "/to-ftp")
         key = t.get(base + "/to-key")
@@ -298,7 +304,7 @@ def test_a_network_failure_is_a_response_not_an_exception(make_transport, paths)
 def test_the_test_suite_network_block_also_comes_back_as_a_response(paths):
     """With the real opener, conftest's socket guard raises inside urllib; the transport reports it."""
     clock = FakeClock()
-    t = HttpTransport(paths, clock=clock, sleep=clock.sleep, timeout=2, max_attempts=1)
+    t = HttpTransport(paths, clock=clock, sleep=clock.sleep, timeout=2, max_attempts=1, url_guard=_any_url)
     r = t.get("http://192.0.2.1/api/query?id_list=1706.03762")    # RFC 5737: no name to look up, nothing answers
     assert r.status == 0 and r.error.startswith("network:")
 

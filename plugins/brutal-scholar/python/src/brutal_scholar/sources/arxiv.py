@@ -1,4 +1,6 @@
-"""arXiv: lookup by ID and title search over the public API. WORKSTREAM C owns this file.
+"""arXiv: lookup by ID, title search and topic search over the public API.
+
+WORKSTREAM C owns this file; workstream A added `search` (topic search).
 
 GET only, host export.arxiv.org, no key (arXiv has none). The transport keeps the
 documented pace of one request per 3 s and caches an identical query for a day.
@@ -172,3 +174,47 @@ class ArxivClient:
         if problem:
             return Lookup("error", reason=problem, source=ARXIV)
         return Lookup("ok" if works else "not_found", works, source=ARXIV, from_cache=response.from_cache)
+
+    # -- by topic (workstream A) -----------------------------------------------
+    def search(self, query: str, max_results: int = 10, years: tuple[int, int] | None = None) -> Lookup:
+        """Records about these words, arXiv's relevance order.
+
+        Every content word must appear somewhere in the record (`all:` covers title,
+        abstract, authors and comments). A phrase query is not used: arXiv answers a
+        long quoted phrase with nothing. At most TOPIC_WORDS words are sent.
+        """
+        words = topic_words(query)
+        if not words:
+            return Lookup("error", reason="empty query", source=ARXIV)
+        expr = " AND ".join(f"all:{w}" for w in words)
+        if years:
+            expr += f" AND submittedDate:[{int(years[0])}01010000 TO {int(years[1])}12312359]"
+        url = (f"{API}?search_query={urllib.parse.quote(expr, safe=':')}&sortBy=relevance"
+               f"&max_results={max(1, min(100, int(max_results)))}")
+        response = self.transport.get(url, accept=ACCEPT, purpose="arxiv: topic search")
+        if response.status == 400 and response.body:
+            _, problem = parse_feed(response.body)
+            return Lookup("error", reason=problem or "HTTP 400", source=ARXIV)
+        bad = answer(response, ARXIV, ACCEPT)
+        if bad is not None:
+            return bad
+        works, problem = parse_feed(response.body)
+        if problem:
+            return Lookup("error", reason=problem, source=ARXIV)
+        return Lookup("ok" if works else "not_found", works, source=ARXIV, from_cache=response.from_cache)
+
+
+TOPIC_WORDS = 6
+# Words arXiv's search ignores or that only narrow a query by chance. The Boolean words are dropped
+# so a query can never be read as an operator.
+_STOP = frozenset("a an and andnot are as at be by for from in into is it its of on or not the to via with "
+                  "we our this that using based".split())
+
+
+def topic_words(query: str) -> list[str]:
+    """The content words of a topic query, lower case, first TOPIC_WORDS, no repeats."""
+    out: list[str] = []
+    for w in query_words(query).lower().split():
+        if w not in _STOP and w not in out:
+            out.append(w)
+    return out[:TOPIC_WORDS]
