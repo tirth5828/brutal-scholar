@@ -91,6 +91,7 @@ def test_the_team_its_people_and_the_watch_list(install, no_network):
     for v in watch["venues"]:
         assert set(v) == keys
         assert set(v["dates"]) == {"abstract", "paper"}
+        assert v["key"] in ("acl", "icml") and v["timezone"] == "AoE"      # ccfddl ids, so `venue show` works
         for name, day in v["dates"].items():
             date.fromisoformat(day)
             assert v["sources"][name] == "demo, not real"

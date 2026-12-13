@@ -6,7 +6,7 @@
    "year": {{year:+21}},
    "title": "Annual Meeting of the Association for Computational Linguistics",
    "dates": {"abstract": "{{date:+14}}", "paper": "{{date:+21}}"},
-   "timezone": "UTC-12",
+   "timezone": "AoE",
    "link": "https://www.aclweb.org/",
    "sources": {"abstract": "demo, not real", "paper": "demo, not real"},
    "updated": "{{time:+0}}"
@@ -16,7 +16,7 @@
    "year": {{year:+66}},
    "title": "International Conference on Machine Learning",
    "dates": {"abstract": "{{date:+59}}", "paper": "{{date:+66}}"},
-   "timezone": "UTC-12",
+   "timezone": "AoE",
    "link": "https://icml.cc/",
    "sources": {"abstract": "demo, not real", "paper": "demo, not real"},
    "updated": "{{time:+0}}"
