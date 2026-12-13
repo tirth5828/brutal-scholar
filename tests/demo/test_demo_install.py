@@ -4,6 +4,8 @@ import re
 from datetime import date, datetime
 from pathlib import Path
 
+import pytest
+
 from demokit import replay_for, snapshot
 from helpers.pdfgen import make_plain
 
@@ -179,20 +181,40 @@ def test_a_failed_download_is_reported_and_the_rest_ingested(install, tiny_pdfs,
     assert out["data"]["library"]["entries"] == 21
 
 
-def test_a_demo_paper_left_in_the_quarantine_is_answered(install, replay, monkeypatch, manifest):
+def _misread(monkeypatch, name: str, verdict: str):
+    """The real probe, except that one file reads as `verdict` (as a real arXiv paper did: "personal")."""
     from brutal_scholar import scan
     real = scan.probe_pdf
-    name = manifest["papers"][0]["file"]
 
-    def unsure_once(path, candidate=None):
+    def probe_pdf(path, candidate=None):
         probe = real(path, candidate)
         if str(path).replace("\\", "/").endswith(name):
-            probe.verdict, probe.reasons = "unsure", ["pinned by the test"]
+            probe.verdict, probe.reasons = verdict, ["pinned by the test"]
         return probe
-    monkeypatch.setattr(scan, "probe_pdf", unsure_once)
+    monkeypatch.setattr(scan, "probe_pdf", probe_pdf)
+
+
+@pytest.mark.parametrize("verdict", ["unsure", "personal", "not-paper"])
+def test_a_demo_paper_the_scanner_misreads_is_still_ingested(install, replay, monkeypatch, manifest, verdict):
+    _misread(monkeypatch, manifest["papers"][0]["file"], verdict)
     code, out, folder = install()
     assert code == 0
-    assert out["data"]["library"]["quarantine_answered"] == 1
+    assert out["data"]["library"]["entries"] == 21
+    assert not (folder / "state" / "skip-list.jsonl").exists() or \
+        manifest["papers"][0]["file"] not in (folder / "state" / "skip-list.jsonl").read_text(encoding="utf-8")
+
+
+def test_a_demo_paper_skipped_by_an_earlier_run_is_looked_at_again(install, replay, monkeypatch, manifest):
+    from brutal_scholar.fsutil import append_jsonl
+    code, out, folder = install("--no-fetch")
+    name = manifest["papers"][0]["file"]
+    path = str(folder / "papers-demo" / name).replace("\\", "/")
+    append_jsonl(folder / "state" / "skip-list.jsonl",
+                 {"path": path, "reason": "page 1 reads like a personal document", "at": "2026-12-01T00:00:00+00:00"})
+    _misread(monkeypatch, name, "personal")
+    code, out, _ = install()
+    assert code == 0
+    assert out["data"]["library"]["taken_off_skip_list"] == 1
     assert out["data"]["library"]["entries"] == 21
 
 

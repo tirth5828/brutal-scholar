@@ -351,21 +351,35 @@ def _fill_in(store, entry, paper: dict) -> bool:
 
 def _library(paths, config, manifest: dict, folder: Path, *, anything_new: bool,
              say: Callable[[str], None], warn: Callable[[str], None]) -> dict:
-    """Ingest papers-demo (offline), settle any demo file left in the quarantine, fill in, index."""
+    """Ingest papers-demo (offline), settle any demo file left in the quarantine, fill in, index.
+
+    Every demo file is a paper, so it is named in `treat_as_paper` by its path, the rule a
+    researcher's "paper" answer leaves: the scanner's guess cannot skip it. (A real paper
+    whose page 1 says "resume training" reads as personal to the scanner.)
+    """
     from . import ingest as ingest_mod
-    from .journal import norm_path
+    from . import rules as rules_mod
+    from .journal import abs_path, norm_path, read_jsonl_tolerant
     from .store import Store
     present = [p for p in manifest["papers"] if _is_pdf(folder / p["file"])]
-    out: dict = {"ingest": None, "quarantine_answered": 0, "filled_in": 0, "index": None}
+    out: dict = {"ingest": None, "quarantine_answered": 0, "taken_off_skip_list": 0, "filled_in": 0, "index": None}
     if not present:
         return out
+    rules = rules_mod.load_rules(paths)
+    added = [rules_mod.add_rule(rules, "treat_as_paper", abs_path(folder / p["file"])) for p in present]
+    if any(added):
+        rules_mod.save_rules(paths, rules)
+    demo_files = {norm_path(abs_path(folder / p["file"])) for p in present}
+    skipped = [r["path"] for r in read_jsonl_tolerant(paths.skip_list)[0]
+               if r.get("path") and norm_path(r["path"]) in demo_files]
+    if skipped:                                  # skipped by an earlier run: look at them again
+        out["taken_off_skip_list"] = len(ingest_mod.forget_skipped(paths, skipped, config=config)["forgotten"])
     by_file = _entries_by_file(Store(paths), folder, manifest)
     if anything_new or any(p["file"] not in by_file for p in present):
         report = ingest_mod.ingest(paths, [folder], offline=True, config=config, progress=say, sync_index=False)
         for note in report.pop("notes", []):
             warn(note)
         out["ingest"] = report
-        demo_files = {norm_path(str(folder / p["file"])) for p in present}
         stuck = [it["path"] for it in ingest_mod.list_quarantine(paths).get("items", [])
                  if norm_path(it.get("path", "")) in demo_files]
         if stuck:            # the demo's own papers: the answer is known
@@ -407,7 +421,12 @@ def install(root: Path, *, source: Path, fetch: bool = True, switch_pointer: boo
     _refuse_bad_location(root)
     rerun = _check_folder(root)
     state_path = root / "state" / STATE_FILE
-    state = (read_json(state_path, default=None) or {}) if rerun else {}
+    try:
+        state = (read_json(state_path, default=None) or {}) if rerun else {}
+    except (OSError, ValueError):                # damaged: the files on disk still say what is there
+        state = {}
+    if not isinstance(state, dict):
+        state = {}
     saved = json.dumps(state, sort_keys=True)
     if not state.get("day"):
         state.update(schema=1, day=(today or date.today()).isoformat(), installed=now_iso(),
