@@ -35,6 +35,14 @@ You never need to remember the order: `brutal-scholar idea next` names the next 
 
 **The user named an idea** (for example "research idea-0042"): use that id and go to Step 2. Use quick mode only when the user asked for it: `brutal-scholar idea set <id> --mode quick --json`.
 
+**The user named an inbox seed** (a file name that `brutal-scholar idea inbox` lists, such as `20261213-081502-3fa1.md`, or `inbox/<file>` as other commands print it): take it in, then use the new id and go to Step 2. `<mode>` is `quick` when the user asked for quick mode, otherwise `full`.
+
+```
+brutal-scholar idea intake <file> --mode <mode> --json
+```
+
+Pass the name as the user gave it; a bare file name and `inbox/<file>` both work. `NOT_FOUND` means no seed by that name is waiting: list them with `brutal-scholar idea inbox --json`, and in an unattended run print `idea run stopped: seed not found` and stop (never the file name: a drop-folder name can carry topic words). A seed the user named runs even when the day's budget is spent, as a named idea does; a full run still counts against the budget.
+
 **No idea named:** read the queue.
 
 ```
@@ -53,7 +61,9 @@ brutal-scholar idea intake <file> --json
 brutal-scholar idea intake <file> --mode quick --json
 ```
 
-Pass the `file` name from the queue. The command copies the seed byte for byte into the idea's `seed.md` and moves the inbox file to `inbox/done/`; it never deletes it. `data.id` is the new idea id.
+Pass the `file` name from the queue. `data.id` is the new idea id.
+
+What intake does with the inbox file, whichever way the seed was named: the idea's `seed.md` keeps the seed's text exactly as captured, byte for byte. The inbox file's front matter (its capture time and channel) is not part of the seed and is not copied into `seed.md`: those two values go into the idea's `idea.md` as `captured` and `captured_via`. A drop-folder file has no front matter: all of it is the seed, and its capture time is the file's modification time. The inbox file itself, front matter included, moves unchanged to `inbox/done/`; it is never deleted.
 
 ## Step 2. Run the stages
 
@@ -73,7 +83,7 @@ Repeat until the idea is done or the run must stop:
      brutal-scholar idea set <id> --redo <stage> --json
      ```
 
-2. Run the stage's skill (`data.skill`) on this idea. Give it the idea id, the folder (`data.folder`) and the mode. The skill writes the files in `data.writes` into that folder. Tell it the run is unattended, so it states assumptions instead of asking.
+2. Run the stage's skill (`data.skill`) on this idea. Give it the idea id, the folder (`data.folder`) and the mode; for prior-work, also its search allowance (see "Budget the source searches" below). The skill writes the files in `data.writes` into that folder. Tell it the run is unattended, so it states assumptions instead of asking.
 3. Checkpoint the stage:
 
    ```
@@ -90,15 +100,32 @@ Repeat until the idea is done or the run must stop:
 
 Checkpoints make the run resumable. When a run stops (the usage limit, a crash, a closed laptop), the next run calls `idea next` and carries on from the first stage not done. A stage that was half done starts again from its beginning; its partial file is simply rewritten.
 
+### Budget the source searches
+
+Before the prior-work, tournament, forge and lit-review stages, check the source budget:
+
+```
+brutal-scholar sources budget --json
+```
+
+`data.openalex.searches_left` is how many OpenAlex searches today still allows (null when no daily cap is set: treat it as plenty). Each `sources search`, `sources refs` or `sources cites` call counts as one source search and can spend one of them. Searches of the researcher's own library send nothing and are not counted.
+
+**Before prior-work**, give the stage an allowance of source searches:
+
+| Mode | Source searches allowed |
+|---|---|
+| quick | at most 6 |
+| full | at most 20 |
+
+- When `searches_left` is lower than the allowance, scale the allowance down to `searches_left`.
+- When `searches_left` is 0, stop here without checkpointing and print `idea run paused: <id>`. The next run, after the daily reset, resumes at prior-work.
+- Tell the `brutal-scholar:prior-work-search` skill the allowance. It sends one phrasing per part before any second phrasing, stops sending source searches when the allowance is used (library searches go on), and writes under "Limits of this search" in `prior-work.md`: the allowance, how many it used, and, when the allowance was scaled down, why, for example "source searches cut from 20 to 12: OpenAlex had 12 searches left today".
+
+**Before the tournament, forge and lit-review stages:** if `searches_left` is below 30, stop here without checkpointing and print `idea run paused: <id>`. The next run, after the daily reset, resumes at this stage. A literature review alone can spend most of a day's OpenAlex budget.
+
 ### Pause rather than cut corners
 
-- Before the tournament, forge and lit-review stages, check the source budget:
-
-  ```
-  brutal-scholar sources budget --json
-  ```
-
-  If OpenAlex has fewer than 30 requests left today, stop here without checkpointing and print `idea run paused: <id>`. The next run, after the daily reset, resumes at this stage. A literature review alone can spend most of a day's OpenAlex budget.
+- A stage that would run short of source searches pauses (above) rather than run thin, except prior-work, which runs on its scaled-down allowance and says so.
 - If the session reaches its usage limit mid-stage, nothing needs saving: the checkpoint of the last finished stage is already written.
 
 ## Step 3. Notify and continue
@@ -112,7 +139,7 @@ Never add a word to it. A lock screen must not show what the idea is about. The 
 
 Then:
 
-- **The user named one idea:** stop after it.
+- **The user named one idea or inbox seed:** stop after it.
 - **Working through the queue:** go back to Step 1 for the next item, while the budget allows.
 
 Every line you print or send at the end is one of these, and nothing else:
@@ -123,6 +150,7 @@ Every line you print or send at the end is one of these, and nothing else:
 | `idea run paused: <id>` | the source budget ran low; the run resumes tomorrow |
 | `idea runs paused: daily budget` | no new full run may start today |
 | `idea run stopped: <id>` | the idea is parked or dropped, or a stage failed twice |
+| `idea run stopped: seed not found` | the inbox seed the user named is not waiting |
 | `idea queue empty` | nothing waits |
 
 ## Running it unattended
