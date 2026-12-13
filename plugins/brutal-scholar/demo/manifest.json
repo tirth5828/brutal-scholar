@@ -1,0 +1,445 @@
+{
+ "schema": 1,
+ "name": "brutal-scholar demo",
+ "about": "Twenty open-access arXiv papers on two themes (evaluating retrieval-augmented generation; parameter-efficient fine-tuning) and one more open-access paper posing as the researcher's draft. No PDF is shipped: `brutal-scholar demo install` fetches each one from arXiv.",
+ "licences_allowed": [
+  "http://creativecommons.org/licenses/by/4.0/",
+  "http://creativecommons.org/licenses/by-sa/4.0/",
+  "http://creativecommons.org/publicdomain/zero/1.0/"
+ ],
+ "licence_check": {
+  "checked_on": "2026-12-13",
+  "via": "arXiv OAI-PMH (https://oaipmh.arxiv.org/oai, metadataPrefix=arXiv): the <license> of each record",
+  "why_not_the_api": "The arXiv API's Atom feed carries no licence field; arXiv's OAI-PMH interface does.",
+  "versions_from": "arXiv API (https://export.arxiv.org/api/query, id_list): the latest version on that day"
+ },
+ "themes": {
+  "rag-eval": "Evaluating and trusting retrieval-augmented generation: faithfulness, attribution, robustness",
+  "peft": "Parameter-efficient fine-tuning: adapters, prompt tuning and low-rank adaptation"
+ },
+ "researcher": {
+  "name": "Riley Example",
+  "note": "Fictional. None of the papers are by this name, so every paper is a reference except the draft, which is set to kind draft."
+ },
+ "draft": "2406.13692",
+ "papers": [
+  {
+   "arxiv": "2106.11517",
+   "version": "v1",
+   "title": "Fine-tune the Entire RAG Architecture (including DPR retriever) for Question-Answering",
+   "authors": [
+    "Shamane Siriwardhana",
+    "Rivindu Weerasekera",
+    "Elliott Wen",
+    "Suranga Nanayakkara"
+   ],
+   "year": 2021,
+   "licence": "http://creativecommons.org/licenses/by-sa/4.0/",
+   "theme": "rag-eval",
+   "role": "reference",
+   "file": "2106.11517v1.pdf",
+   "pdf": "https://arxiv.org/pdf/2106.11517v1",
+   "abs": "https://arxiv.org/abs/2106.11517v1"
+  },
+  {
+   "arxiv": "2210.02627",
+   "version": "v1",
+   "title": "Improving the Domain Adaptation of Retrieval Augmented Generation (RAG) Models for Open Domain Question Answering",
+   "authors": [
+    "Shamane Siriwardhana",
+    "Rivindu Weerasekera",
+    "Elliott Wen",
+    "Tharindu Kaluarachchi",
+    "Rajib Rana",
+    "Suranga Nanayakkara"
+   ],
+   "year": 2022,
+   "licence": "http://creativecommons.org/licenses/by/4.0/",
+   "theme": "rag-eval",
+   "role": "reference",
+   "file": "2210.02627v1.pdf",
+   "pdf": "https://arxiv.org/pdf/2210.02627v1",
+   "abs": "https://arxiv.org/abs/2210.02627v1"
+  },
+  {
+   "arxiv": "2310.11511",
+   "version": "v1",
+   "title": "Self-RAG: Learning to Retrieve, Generate, and Critique through Self-Reflection",
+   "authors": [
+    "Akari Asai",
+    "Zeqiu Wu",
+    "Yizhong Wang",
+    "Avirup Sil",
+    "Hannaneh Hajishirzi"
+   ],
+   "year": 2023,
+   "licence": "http://creativecommons.org/licenses/by/4.0/",
+   "theme": "rag-eval",
+   "role": "reference",
+   "file": "2310.11511v1.pdf",
+   "pdf": "https://arxiv.org/pdf/2310.11511v1",
+   "abs": "https://arxiv.org/abs/2310.11511v1"
+  },
+  {
+   "arxiv": "2310.04408",
+   "version": "v1",
+   "title": "RECOMP: Improving Retrieval-Augmented LMs with Compression and Selective Augmentation",
+   "authors": [
+    "Fangyuan Xu",
+    "Weijia Shi",
+    "Eunsol Choi"
+   ],
+   "year": 2023,
+   "licence": "http://creativecommons.org/licenses/by/4.0/",
+   "theme": "rag-eval",
+   "role": "reference",
+   "file": "2310.04408v1.pdf",
+   "pdf": "https://arxiv.org/pdf/2310.04408v1",
+   "abs": "https://arxiv.org/abs/2310.04408v1"
+  },
+  {
+   "arxiv": "2311.09210",
+   "version": "v2",
+   "title": "Chain-of-Note: Enhancing Robustness in Retrieval-Augmented Language Models",
+   "authors": [
+    "Wenhao Yu",
+    "Hongming Zhang",
+    "Xiaoman Pan",
+    "Kaixin Ma",
+    "Hongwei Wang",
+    "Dong Yu"
+   ],
+   "year": 2023,
+   "licence": "http://creativecommons.org/licenses/by/4.0/",
+   "theme": "rag-eval",
+   "role": "reference",
+   "file": "2311.09210v2.pdf",
+   "pdf": "https://arxiv.org/pdf/2311.09210v2",
+   "abs": "https://arxiv.org/abs/2311.09210v2"
+  },
+  {
+   "arxiv": "2310.05634",
+   "version": "v2",
+   "title": "Towards Verifiable Generation: A Benchmark for Knowledge-aware Language Model Attribution",
+   "authors": [
+    "Xinze Li",
+    "Yixin Cao",
+    "Liangming Pan",
+    "Yubo Ma",
+    "Aixin Sun"
+   ],
+   "year": 2023,
+   "licence": "http://creativecommons.org/publicdomain/zero/1.0/",
+   "theme": "rag-eval",
+   "role": "reference",
+   "file": "2310.05634v2.pdf",
+   "pdf": "https://arxiv.org/pdf/2310.05634v2",
+   "abs": "https://arxiv.org/abs/2310.05634v2"
+  },
+  {
+   "arxiv": "2402.15089",
+   "version": "v1",
+   "title": "AttributionBench: How Hard is Automatic Attribution Evaluation?",
+   "authors": [
+    "Yifei Li",
+    "Xiang Yue",
+    "Zeyi Liao",
+    "Huan Sun"
+   ],
+   "year": 2024,
+   "licence": "http://creativecommons.org/licenses/by/4.0/",
+   "theme": "rag-eval",
+   "role": "reference",
+   "file": "2402.15089v1.pdf",
+   "pdf": "https://arxiv.org/pdf/2402.15089v1",
+   "abs": "https://arxiv.org/abs/2402.15089v1"
+  },
+  {
+   "arxiv": "2405.14486",
+   "version": "v1",
+   "title": "RefChecker: Reference-based Fine-grained Hallucination Checker and Benchmark for Large Language Models",
+   "authors": [
+    "Xiangkun Hu",
+    "Dongyu Ru",
+    "Lin Qiu",
+    "Qipeng Guo",
+    "Tianhang Zhang",
+    "Yang Xu",
+    "Yun Luo",
+    "Pengfei Liu",
+    "Yue Zhang",
+    "Zheng Zhang"
+   ],
+   "year": 2024,
+   "licence": "http://creativecommons.org/licenses/by/4.0/",
+   "theme": "rag-eval",
+   "role": "reference",
+   "file": "2405.14486v1.pdf",
+   "pdf": "https://arxiv.org/pdf/2405.14486v1",
+   "abs": "https://arxiv.org/abs/2405.14486v1"
+  },
+  {
+   "arxiv": "2407.13998",
+   "version": "v2",
+   "title": "RAG-QA Arena: Evaluating Domain Robustness for Long-form Retrieval Augmented Question Answering",
+   "authors": [
+    "Rujun Han",
+    "Yuhao Zhang",
+    "Peng Qi",
+    "Yumo Xu",
+    "Jenyuan Wang",
+    "Lan Liu",
+    "William Yang Wang",
+    "Bonan Min",
+    "Vittorio Castelli"
+   ],
+   "year": 2024,
+   "licence": "http://creativecommons.org/licenses/by-sa/4.0/",
+   "theme": "rag-eval",
+   "role": "reference",
+   "file": "2407.13998v2.pdf",
+   "pdf": "https://arxiv.org/pdf/2407.13998v2",
+   "abs": "https://arxiv.org/abs/2407.13998v2"
+  },
+  {
+   "arxiv": "2409.19019",
+   "version": "v1",
+   "title": "RAGProbe: An Automated Approach for Evaluating RAG Applications",
+   "authors": [
+    "Shangeetha Sivasothy",
+    "Scott Barnett",
+    "Stefanus Kurniawan",
+    "Zafaryab Rasool",
+    "Rajesh Vasa"
+   ],
+   "year": 2024,
+   "licence": "http://creativecommons.org/licenses/by/4.0/",
+   "theme": "rag-eval",
+   "role": "reference",
+   "file": "2409.19019v1.pdf",
+   "pdf": "https://arxiv.org/pdf/2409.19019v1",
+   "abs": "https://arxiv.org/abs/2409.19019v1"
+  },
+  {
+   "arxiv": "2304.01933",
+   "version": "v3",
+   "title": "LLM-Adapters: An Adapter Family for Parameter-Efficient Fine-Tuning of Large Language Models",
+   "authors": [
+    "Zhiqiang Hu",
+    "Lei Wang",
+    "Yihuai Lan",
+    "Wanyu Xu",
+    "Ee-Peng Lim",
+    "Lidong Bing",
+    "Xing Xu",
+    "Soujanya Poria",
+    "Roy Ka-Wei Lee"
+   ],
+   "year": 2023,
+   "licence": "http://creativecommons.org/licenses/by/4.0/",
+   "theme": "peft",
+   "role": "reference",
+   "file": "2304.01933v3.pdf",
+   "pdf": "https://arxiv.org/pdf/2304.01933v3",
+   "abs": "https://arxiv.org/abs/2304.01933v3"
+  },
+  {
+   "arxiv": "2304.12410",
+   "version": "v2",
+   "title": "PEFT-Ref: A Modular Reference Architecture and Typology for Parameter-Efficient Finetuning Techniques",
+   "authors": [
+    "Mohammed Sabry",
+    "Anya Belz"
+   ],
+   "year": 2023,
+   "licence": "http://creativecommons.org/licenses/by/4.0/",
+   "theme": "peft",
+   "role": "reference",
+   "file": "2304.12410v2.pdf",
+   "pdf": "https://arxiv.org/pdf/2304.12410v2",
+   "abs": "https://arxiv.org/abs/2304.12410v2"
+  },
+  {
+   "arxiv": "2305.15011",
+   "version": "v2",
+   "title": "Bactrian-X: Multilingual Replicable Instruction-Following Models with Low-Rank Adaptation",
+   "authors": [
+    "Haonan Li",
+    "Fajri Koto",
+    "Minghao Wu",
+    "Alham Fikri Aji",
+    "Timothy Baldwin"
+   ],
+   "year": 2023,
+   "licence": "http://creativecommons.org/licenses/by/4.0/",
+   "theme": "peft",
+   "role": "reference",
+   "file": "2305.15011v2.pdf",
+   "pdf": "https://arxiv.org/pdf/2305.15011v2",
+   "abs": "https://arxiv.org/abs/2305.15011v2"
+  },
+  {
+   "arxiv": "2310.10094",
+   "version": "v1",
+   "title": "Decomposed Prompt Tuning via Low-Rank Reparameterization",
+   "authors": [
+    "Yao Xiao",
+    "Lu Xu",
+    "Jiaxi Li",
+    "Wei Lu",
+    "Xiaoli Li"
+   ],
+   "year": 2023,
+   "licence": "http://creativecommons.org/licenses/by-sa/4.0/",
+   "theme": "peft",
+   "role": "reference",
+   "file": "2310.10094v1.pdf",
+   "pdf": "https://arxiv.org/pdf/2310.10094v1",
+   "abs": "https://arxiv.org/abs/2310.10094v1"
+  },
+  {
+   "arxiv": "2402.11417",
+   "version": "v1",
+   "title": "LoRETTA: Low-Rank Economic Tensor-Train Adaptation for Ultra-Low-Parameter Fine-Tuning of Large Language Models",
+   "authors": [
+    "Yifan Yang",
+    "Jiajun Zhou",
+    "Ngai Wong",
+    "Zheng Zhang"
+   ],
+   "year": 2024,
+   "licence": "http://creativecommons.org/licenses/by/4.0/",
+   "theme": "peft",
+   "role": "reference",
+   "file": "2402.11417v1.pdf",
+   "pdf": "https://arxiv.org/pdf/2402.11417v1",
+   "abs": "https://arxiv.org/abs/2402.11417v1"
+  },
+  {
+   "arxiv": "2402.11455",
+   "version": "v1",
+   "title": "LoRA-Flow: Dynamic LoRA Fusion for Large Language Models in Generative Tasks",
+   "authors": [
+    "Hanqing Wang",
+    "Bowen Ping",
+    "Shuo Wang",
+    "Xu Han",
+    "Yun Chen",
+    "Zhiyuan Liu",
+    "Maosong Sun"
+   ],
+   "year": 2024,
+   "licence": "http://creativecommons.org/licenses/by/4.0/",
+   "theme": "peft",
+   "role": "reference",
+   "file": "2402.11455v1.pdf",
+   "pdf": "https://arxiv.org/pdf/2402.11455v1",
+   "abs": "https://arxiv.org/abs/2402.11455v1"
+  },
+  {
+   "arxiv": "2407.05413",
+   "version": "v3",
+   "title": "SBoRA: Low-Rank Adaptation with Regional Weight Updates",
+   "authors": [
+    "Lai-Man Po",
+    "Yuyang Liu",
+    "Haoxuan Wu",
+    "Tianqi Zhang",
+    "Wing-Yin Yu",
+    "Zhuohan Wang",
+    "Zeyu Jiang",
+    "Kun Li"
+   ],
+   "year": 2024,
+   "licence": "http://creativecommons.org/licenses/by/4.0/",
+   "theme": "peft",
+   "role": "reference",
+   "file": "2407.05413v3.pdf",
+   "pdf": "https://arxiv.org/pdf/2407.05413v3",
+   "abs": "https://arxiv.org/abs/2407.05413v3"
+  },
+  {
+   "arxiv": "2410.20672",
+   "version": "v3",
+   "title": "Relaxed Recursive Transformers: Effective Parameter Sharing with Layer-wise LoRA",
+   "authors": [
+    "Sangmin Bae",
+    "Adam Fisch",
+    "Hrayr Harutyunyan",
+    "Ziwei Ji",
+    "Seungyeon Kim",
+    "Tal Schuster"
+   ],
+   "year": 2024,
+   "licence": "http://creativecommons.org/licenses/by/4.0/",
+   "theme": "peft",
+   "role": "reference",
+   "file": "2410.20672v3.pdf",
+   "pdf": "https://arxiv.org/pdf/2410.20672v3",
+   "abs": "https://arxiv.org/abs/2410.20672v3"
+  },
+  {
+   "arxiv": "2502.00987",
+   "version": "v2",
+   "title": "RandLoRA: Full-rank parameter-efficient fine-tuning of large models",
+   "authors": [
+    "Paul Albert",
+    "Frederic Z. Zhang",
+    "Hemanth Saratchandran",
+    "Cristian Rodriguez-Opazo",
+    "Anton van den Hengel",
+    "Ehsan Abbasnejad"
+   ],
+   "year": 2025,
+   "licence": "http://creativecommons.org/licenses/by/4.0/",
+   "theme": "peft",
+   "role": "reference",
+   "file": "2502.00987v2.pdf",
+   "pdf": "https://arxiv.org/pdf/2502.00987v2",
+   "abs": "https://arxiv.org/abs/2502.00987v2"
+  },
+  {
+   "arxiv": "2502.13533",
+   "version": "v2",
+   "title": "Train Small, Infer Large: Memory-Efficient LoRA Training for Large Language Models",
+   "authors": [
+    "Jun Zhang",
+    "Jue Wang",
+    "Huan Li",
+    "Lidan Shou",
+    "Ke Chen",
+    "Yang You",
+    "Guiming Xie",
+    "Xuejian Gong",
+    "Kunlong Zhou"
+   ],
+   "year": 2025,
+   "licence": "http://creativecommons.org/licenses/by/4.0/",
+   "theme": "peft",
+   "role": "reference",
+   "file": "2502.13533v2.pdf",
+   "pdf": "https://arxiv.org/pdf/2502.13533v2",
+   "abs": "https://arxiv.org/abs/2502.13533v2"
+  },
+  {
+   "arxiv": "2406.13692",
+   "version": "v2",
+   "title": "Synchronous Faithfulness Monitoring for Trustworthy Retrieval-Augmented Generation",
+   "authors": [
+    "Di Wu",
+    "Jia-Chen Gu",
+    "Fan Yin",
+    "Nanyun Peng",
+    "Kai-Wei Chang"
+   ],
+   "year": 2024,
+   "licence": "http://creativecommons.org/licenses/by/4.0/",
+   "theme": "rag-eval",
+   "role": "draft",
+   "file": "drafts/faithfulness-draft.pdf",
+   "pdf": "https://arxiv.org/pdf/2406.13692v2",
+   "abs": "https://arxiv.org/abs/2406.13692v2",
+   "note": "A real open-access paper posing as the researcher's draft. Its authors are not the demo researcher; a prior-work search may find the published original, which is expected."
+  }
+ ]
+}
