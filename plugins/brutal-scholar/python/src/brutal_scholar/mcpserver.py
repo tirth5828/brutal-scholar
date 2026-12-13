@@ -119,6 +119,7 @@ def _search(server: "Server", arguments: dict, ctx) -> dict:
 
 def _get_entry(server: "Server", arguments: dict, ctx) -> dict:
     from .fsutil import read_text
+    from .records import split_front_matter
     from .safety import clean
     from .store import Store
     ref = arguments["id"].strip()
@@ -130,7 +131,12 @@ def _get_entry(server: "Server", arguments: dict, ctx) -> dict:
     text = None
     try:
         if card.is_file():
-            text = _clean_block(read_text(card), CARD_MAX)
+            raw = read_text(card)
+            try:
+                raw = split_front_matter(raw)[1]          # the card's own bookkeeping stays out; its text goes
+            except BSError:
+                pass
+            text = _clean_block(raw, CARD_MAX)
     except (OSError, UnicodeError):
         ctx.warn("The entry's card.md could not be read.")
     return {"entry": entry.view(), "card": text}

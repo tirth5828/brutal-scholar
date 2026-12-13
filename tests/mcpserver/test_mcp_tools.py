@@ -88,10 +88,12 @@ def test_older_clients_get_no_structured_content(paths, entries, data_dir):
 def test_get_entry_returns_the_metadata_and_the_card(paths, entries, data_dir):
     store = Store(paths)
     (store.entry_dir(entries[0].id) / "card.md").write_text(
+        f"---\nentry: {entries[0].id}\ntext_sha1: abc123\n---\n"
         "# Card\n\n## Problem\nZebra routes are unmapped.\u200b\n\n## Method\nCollars.\n", encoding="utf-8")
     body = payload(tool(data_dir, "get_entry", id=entries[0].slug))
     assert body["data"]["entry"]["id"] == entries[0].id and body["data"]["entry"]["year"] == 2024
     card = body["data"]["card"]
+    assert card.startswith("# Card") and "text_sha1" not in card
     assert "## Problem" in card and "\u200b" not in card and "\n" in card
     assert payload(tool(data_dir, "get_entry", id=entries[1].id))["data"]["card"] is None
 
