@@ -129,10 +129,17 @@ def _seeds(paths: DataPaths, cfg: Config, drop: dict | None, *, dry_run: bool, w
         except UnicodeDecodeError:
             out["left"].append({"file": name, "reason": "it is not UTF-8 text"})
             continue
+        if not text.strip():                     # only Unicode spaces: nothing the inbox could take
+            out["left"].append({"file": name, "reason": "it is empty"})
+            continue
         if dry_run:
             out["would_move"].append(name)
             continue
-        made = ideas_mod.capture(paths, text, seed.via, seed.captured)
+        try:
+            made = ideas_mod.capture(paths, text, seed.via, seed.captured)
+        except BSError as exc:                   # one seed that cannot be written must not stop the pass
+            out["left"].append({"file": name, "reason": f"it could not be moved: {exc.message}"})
+            continue
         try:
             remove(seed.path)
         except OSError:                          # held by the sync app: undo, so the next pass does not take it twice

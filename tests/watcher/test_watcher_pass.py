@@ -218,3 +218,23 @@ def test_status_shows_the_folders_and_what_the_last_pass_found(cli, config, pape
     last = data["last_pass"]
     assert last["outcome"] == "ok" and last["ingest"]["new"] == 1 and last["finished"]
     assert data["command"] == "C:/tools/brutal-scholar.exe"
+
+
+def test_a_seed_of_only_unicode_spaces_or_a_failed_capture_never_stops_the_pass(cli, config, drop, monkeypatch):
+    from brutal_scholar import ideas as ideas_mod
+    from brutal_scholar.errors import BSError
+    config(drop_folder=str(drop))
+    (drop / "nbsp.md").write_bytes("\u00a0\u2003\n".encode("utf-8"))
+    (drop / "real.md").write_text("a real idea", encoding="utf-8")
+    code, out = cli("watcher", "run")
+    assert code == 0 and out["data"]["seeds"]["moved"] == ["real.md"]
+    assert out["data"]["seeds"]["left"] == [{"file": "nbsp.md", "reason": "it is empty"}]
+
+    def busy(*a, **k):
+        raise BSError("No free name for the inbox file.", "Try the capture again.", code="INBOX_BUSY")
+    monkeypatch.setattr(ideas_mod, "capture", busy)
+    (drop / "later.md").write_text("another idea", encoding="utf-8")
+    code, out = cli("watcher", "run")
+    assert code == 0 and (drop / "later.md").exists()
+    assert {"file": "later.md", "reason": "it could not be moved: No free name for the inbox file."} \
+        in out["data"]["seeds"]["left"]
