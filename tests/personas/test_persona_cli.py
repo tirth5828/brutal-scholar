@@ -191,3 +191,14 @@ def test_a_broken_custom_file_is_a_warning_not_a_failure(cli, data_dir):
 def test_show_of_an_unknown_persona_is_not_found(cli):
     code, out = cli("persona", "show", "nobody")
     assert code == 1 and out["error"]["code"] == "NOT_FOUND"
+
+
+def test_fable_is_an_optional_model_override(tmp_path):
+    """Ticket #8: the mathematician and the area chair may run on Fable when the researcher chooses it."""
+    import json
+    from brutal_scholar.cli import main
+    data = tmp_path / "data"
+    assert main(["config", "init", "--data-dir", str(data), "--json"]) == 0
+    assert main(["persona", "set-model", "mathematician", "fable", "--data-dir", str(data), "--json"]) == 0
+    cfg = json.loads((data / "config.json").read_text(encoding="utf-8"))
+    assert cfg["persona_models"].get("mathematician") == "fable"

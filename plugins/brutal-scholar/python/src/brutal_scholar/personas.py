@@ -29,7 +29,7 @@ ROSTER = ("mathematician", "empiricist", "illusionist", "mad-scientist", "cross-
           "historian", "practitioner", "reviewer-2", "area-chair")
 CHAIR = "area-chair"
 PANELS = ("review", "ideas")
-MODELS = ("opus", "sonnet", "haiku", "inherit")
+MODELS = ("opus", "sonnet", "haiku", "fable", "inherit")   # fable: optional for the mathematician and area chair (ticket #8)
 IDEA_ROLES = ("propose", "attack", "test")
 TOOLS = "Read, Grep, Glob, Bash"
 FRONT_KEYS = ("name", "description", "model", "tools")

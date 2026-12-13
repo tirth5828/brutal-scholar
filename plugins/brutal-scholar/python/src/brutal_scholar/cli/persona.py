@@ -9,7 +9,7 @@
 """
 from ._stub import actions
 
-MODELS = ("opus", "sonnet", "haiku", "inherit")
+MODELS = ("opus", "sonnet", "haiku", "fable", "inherit")   # fable: optional for the mathematician and area chair (ticket #8)
 
 
 def register(sub, common):
