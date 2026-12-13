@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import Callable, Sequence
 
 from .errors import BSError, NotFound, UsageError
-from .http import HOST_INTERVAL, DEFAULT_INTERVAL, OPENALEX_HOST, UNLIMITED, HttpResponse, classify
+from .http import HOST_INTERVAL, DEFAULT_INTERVAL, OPENALEX_HOST, UNLIMITED, HttpResponse, classify, prefer_https
 from .identity import normalise_arxiv, normalise_doi, normalise_ids, normalise_openalex, title_key
 from .model import Ids
 from .safety import NAME_MAX, TITLE_MAX, clean
@@ -741,12 +741,15 @@ def fetch(given: str, *, paths, transport, now: Callable[[], str] | None = None)
             "`brutal-scholar ingest`. Until then, use its abstract (`brutal-scholar sources get <id>`) and mark it "
             "abstract only.")
 
+    # The link came from a source's record: untrusted. The transport checks that it reaches only a
+    # public address (http.check_public_url) and refuses it otherwise, sending nothing.
+    pdf_url = prefer_https(pdf_url)
     response = transport.get(pdf_url, accept=PDF_ACCEPT, purpose=f"{via}: open-access PDF")
     outcome, reason = classify(response, PDF_ACCEPT)
     if outcome != "ok":
         why = {"rate_limited": "rate limited", "blocked": "blocked by a bot check", "network_error": "network down",
                "cooling_off": "the host is resting after a refusal", "offline": "offline",
-               "refused": "the link was refused before sending (it is not an anonymous http(s) link)"}.get(
+               "refused": f"the link was not sent ({response.error.removeprefix('refused: ')})"}.get(
             outcome, f"HTTP {response.status}" if response.status else outcome)
         item = {"source": via, "step": "the PDF", "reason": clean(why, 200)}
         retry = outcome in ("rate_limited", "network_error", "cooling_off", "offline", "server_error", "blocked")

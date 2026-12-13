@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 HERE = Path(__file__).resolve().parent
 FIXTURES = HERE / "fixtures"
 FAILURES = FIXTURES / "failures"
@@ -58,3 +60,35 @@ def add_entry(paths, *, title: str, doi=None, arxiv=None, kind="reference", auth
     entry = Entry(kind=kind, kind_confirmed=True, ids=Ids(doi=doi, arxiv=arxiv), title=title,
                   authors=[Author(name=author)])
     return Store(paths).create(entry).id
+
+
+# --------------------------------------------------------------------------- fixtures
+# Kept here, not in a conftest.py: tests/sources imports helpers with `from conftest import ...`,
+# which a second conftest.py would shadow when both folders are collected in one run.
+# Each test module imports the fixtures it uses from here.
+
+
+@pytest.fixture
+def paths(data_dir):
+    from brutal_scholar.paths import DataPaths
+    return DataPaths(data_dir).ensure()
+
+
+@pytest.fixture
+def use(monkeypatch):
+    """use(transport): every `brutal-scholar sources ...` run in this test goes through `transport`."""
+    def _use(transport):
+        from brutal_scholar import discover
+        monkeypatch.setattr(discover, "transport_for", lambda paths, config: transport)
+        return transport
+    return _use
+
+
+@pytest.fixture
+def no_transport(monkeypatch):
+    """Fails the test if the command so much as builds a transport."""
+    from brutal_scholar import discover
+
+    def refuse(paths, config):
+        raise AssertionError("a transport was built")
+    monkeypatch.setattr(discover, "transport_for", refuse)

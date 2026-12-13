@@ -20,9 +20,11 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import ipaddress
 import json
 import os
 import re
+import socket
 import ssl
 import time
 import urllib.error
@@ -36,6 +38,7 @@ from pathlib import Path
 from . import __version__
 from .config import Config
 from .contracts import USER_AGENT
+from .errors import BSError
 from .fsutil import append_jsonl, read_json, write_json_atomic
 from .model import Entry, Probe
 from .paths import DataPaths
@@ -242,6 +245,101 @@ def retry_after_seconds(response, now: float | None = None) -> float | None:
         return None
 
 
+# --------------------------------------------------------------------------- public addresses only
+# The clients build URLs for these hosts themselves. Any other URL came from somewhere else (a PDF
+# link a source's record named, a redirect target), so it is untrusted: before anything is sent to
+# it, `check_public_url` makes sure it can only reach the public web, never this machine, the local
+# network, a router or a cloud metadata address (169.254.169.254).
+FIXED_HOSTS = frozenset({OPENALEX_HOST, "export.arxiv.org", "arxiv.org", "api.crossref.org", "api.core.ac.uk",
+                         "sparql.dblp.org", "ccfddl.com"})
+_HTTPS_HOSTS = frozenset({"arxiv.org", "www.arxiv.org", "export.arxiv.org"})     # always serve https
+_UNSAFE_FIX = ("Only public web addresses on the usual ports are fetched. If you trust the link, open it in a "
+               "browser yourself and save the file into one of your paper folders.")
+
+
+class UnsafeUrl(BSError):
+    code = "UNSAFE_URL"
+
+
+def _unsafe(why: str) -> UnsafeUrl:
+    return UnsafeUrl(f"Refused to send a request: {why}.", _UNSAFE_FIX)
+
+
+def _is_public(address) -> bool:
+    """A global unicast address. An IPv4-mapped IPv6 address is judged by the IPv4 address inside it."""
+    mapped = getattr(address, "ipv4_mapped", None)
+    if mapped is not None:
+        address = mapped
+    return bool(address.is_global and not (address.is_multicast or address.is_reserved or address.is_unspecified
+                                           or address.is_loopback or address.is_link_local or address.is_private))
+
+
+def check_public_url(url: str, *, resolve: bool = True) -> None:
+    """Raise UnsafeUrl unless `url` is http(s), on port 80 or 443, with no login, on public addresses only.
+
+    A bare IP address is checked as it is; a name is resolved (`socket.getaddrinfo`) and every
+    address it gives must be public: no loopback, private, link-local, multicast, reserved or
+    unspecified address, in IPv4 or IPv6 (IPv4-mapped included). `resolve=False` skips the lookup
+    (a transport with a fake opener connects to nothing). A failed lookup raises the OSError: the
+    request could not have been sent either, and the caller reports it as a network problem.
+
+    Known limit: DNS rebinding. The name is resolved here and again when urllib connects, and a
+    hostile name server could answer differently the second time. Pinning the address checked
+    here for the connection is out of scope.
+    """
+    try:
+        parts = urllib.parse.urlsplit(str(url))
+        port = parts.port
+    except ValueError:
+        raise _unsafe("it is not a well-formed URL") from None
+    scheme = parts.scheme.lower()
+    if scheme not in ("http", "https"):
+        raise _unsafe(f"only http and https are fetched, not {scheme or 'a bare path'}")
+    if "@" in parts.netloc or parts.username is not None or parts.password is not None:
+        raise _unsafe("the URL carries a login")
+    host = (parts.hostname or "").rstrip(".").lower()
+    if not host:
+        raise _unsafe("the URL names no host")
+    if port is not None and port not in (80, 443):
+        raise _unsafe(f"port {port} is not a web port")
+    try:
+        literal = ipaddress.ip_address(host.split("%", 1)[0])
+    except ValueError:
+        literal = None
+    if literal is not None:
+        addresses = [literal]
+    elif host == "localhost" or host.endswith(".localhost"):
+        raise _unsafe(f"{host} is this machine")
+    elif not resolve:
+        return
+    else:
+        infos = socket.getaddrinfo(host, port or (443 if scheme == "https" else 80), type=socket.SOCK_STREAM)
+        addresses = []
+        for info in infos:
+            try:
+                addresses.append(ipaddress.ip_address(str(info[4][0]).split("%", 1)[0]))
+            except (ValueError, IndexError, TypeError):
+                raise _unsafe(f"{host} resolves to something that is not an IP address") from None
+        if not addresses:
+            raise _unsafe(f"{host} resolves to no address")
+    for address in addresses:
+        if not _is_public(address):
+            raise _unsafe(f"{host} is not a public address ({address})")
+
+
+def prefer_https(url: str) -> str:
+    """The https form of an http link to a host that always serves https (arXiv); any other URL unchanged."""
+    try:
+        parts = urllib.parse.urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return url
+    if parts.scheme.lower() == "http" and (parts.hostname or "").lower() in _HTTPS_HOSTS and port in (None, 80) \
+            and "@" not in parts.netloc:
+        return urllib.parse.urlunsplit(("https", parts.hostname.lower(), parts.path, parts.query, parts.fragment))
+    return url
+
+
 def refusal(url: str) -> str | None:
     """Why this URL may not be sent, or None. Only anonymous http(s) requests leave."""
     try:
@@ -335,13 +433,24 @@ def _float(value) -> float | None:
 
 
 class _Redirects(urllib.request.HTTPRedirectHandler):
-    def __init__(self):
+    def __init__(self, guard=None, resolve: bool = True):
         super().__init__()
         self.chain: list = []
+        self.guard = guard or check_public_url
+        self.resolve = resolve
+        self.refused = ""                # why the last redirect was not followed, when the guard refused it
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         self.chain.append([code, newurl])
         if refusal(newurl):              # never follow a redirect to ftp:, file: or a URL with a login or key
+            return None
+        try:                             # nor to an address that is not public, whatever host asked for it
+            self.guard(newurl, resolve=self.resolve)
+        except UnsafeUrl as exc:
+            self.refused = exc.message
+            return None
+        except OSError as exc:
+            self.refused = f"the redirect target could not be looked up ({type(exc).__name__})"
             return None
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
@@ -350,11 +459,14 @@ class HttpTransport:
     """Implements contracts.Transport. See the module docstring.
 
     `clock`, `sleep` and `opener` exist so tests run instantly and without a socket.
+    `url_guard` checks every URL outside FIXED_HOSTS, and every redirect target, before it is
+    sent (default `check_public_url`). Names are resolved only on the real network path: a
+    fake opener connects to nothing, so with one only the checks that need no lookup run.
     """
 
     def __init__(self, paths: DataPaths, *, user_agent: str | None = None, config: Config | None = None,
                  timeout: float = TIMEOUT, cache_ttl: float = CACHE_TTL, max_attempts: int = MAX_ATTEMPTS,
-                 clock=time.time, sleep=time.sleep, opener=None):
+                 clock=time.time, sleep=time.sleep, opener=None, url_guard=None):
         self.paths = paths
         self.user_agent = user_agent or default_user_agent()
         self.config = config or Config()
@@ -363,7 +475,9 @@ class HttpTransport:
         self.max_attempts = max(1, max_attempts)
         self._clock = clock
         self._sleep = sleep
-        self._redirects = _Redirects()
+        self._guard = url_guard or check_public_url
+        self._resolve = opener is None
+        self._redirects = _Redirects(self._guard, self._resolve)
         # ProxyHandler({}) means "no proxy": urllib then never looks at HTTP(S)_PROXY or the registry.
         self._opener = opener or urllib.request.build_opener(
             urllib.request.ProxyHandler({}),
@@ -379,6 +493,10 @@ class HttpTransport:
         why = refusal(url)
         if why:
             return HttpResponse(url=url, accept=accept, error=f"refused: {why}")
+        if host_of(url) not in FIXED_HOSTS and not self.config.offline:
+            unsafe = self._check_public(url, accept, purpose)
+            if unsafe is not None:
+                return unsafe
         cached = self._cache_get(url, accept, self.cache_ttl if max_age is None else max_age)
         if cached is not None:
             self.cache_hits += 1
@@ -433,6 +551,24 @@ class HttpTransport:
                 "remaining_usd": _float(oa.get("remaining_usd")),
                 "searches_left": self.budget_left(OPENALEX_HOST),
                 "daily_cap": self.config.openalex_daily_searches}
+
+    def _check_public(self, url: str, accept: str, purpose: str) -> HttpResponse | None:
+        """None when the URL may be sent; otherwise the answer to return, with nothing sent.
+
+        A refusal is written to the outbound log (attempt 0, no request), so the log shows
+        every address something tried to make this machine ask.
+        """
+        try:
+            self._guard(url, resolve=self._resolve)
+            return None
+        except UnsafeUrl as exc:
+            append_jsonl(self.paths.outbound_log, {
+                "at": datetime.fromtimestamp(self._clock(), timezone.utc).replace(microsecond=0).isoformat(),
+                "host": host_of(url), "method": "GET", "url": url, "purpose": purpose, "status": 0, "bytes": 0,
+                "attempt": 0, "refused": exc.message})
+            return HttpResponse(url=url, accept=accept, error=f"refused: {exc.message}")
+        except OSError as exc:           # the name does not resolve: nothing could have been sent
+            return HttpResponse(url=url, accept=accept, error=f"network: {type(exc).__name__}: {exc}")
 
     # -- pacing ----------------------------------------------------------------
     def _reserve(self, host: str) -> float | None:
@@ -523,6 +659,7 @@ class HttpTransport:
         request = urllib.request.Request(url, method="GET",
                                          headers={"User-Agent": self.user_agent, "Accept": accept})
         self._redirects.chain = []
+        self._redirects.refused = ""
         status, headers, body, error, final = 0, {}, b"", "", url
         started = time.perf_counter()
         try:
@@ -541,6 +678,8 @@ class HttpTransport:
                 body = b""
         except Exception as exc:         # DNS, refused, timeout, TLS: reported, never raised
             status, error = 0, f"network: {type(exc).__name__}: {exc}"
+        if self._redirects.refused:      # it pointed somewhere that is not public: report that, keep nothing
+            status, body, error = 0, b"", f"refused: redirect not followed: {self._redirects.refused}"
         self.requests += 1
         response = HttpResponse(status=status, headers=headers, body=body, url=final, error=error,
                                 accept=accept, redirects=list(self._redirects.chain))

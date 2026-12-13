@@ -1,5 +1,6 @@
 """Review Focus 1: every `sources` action on a fresh, empty data folder gives an answer, never a traceback."""
 from disckit import TOPIC
+from disckit import no_transport, paths, use  # noqa: F401  (fixtures)
 
 from brutal_scholar.http import HttpResponse, ReplayTransport
 

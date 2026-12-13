@@ -3,6 +3,7 @@ import io
 
 import pytest
 from disckit import FAILURES, TOPIC, add_entry, lookup, replay, work
+from disckit import no_transport, paths, use  # noqa: F401  (fixtures)
 
 from brutal_scholar import discover
 from brutal_scholar.http import HttpResponse, ReplayTransport

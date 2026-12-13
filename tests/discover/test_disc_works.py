@@ -4,6 +4,7 @@ import json
 
 import pytest
 from disckit import ATTENTION_PDF, ATTENTION_W, make_pdf, replay
+from disckit import no_transport, paths, use  # noqa: F401  (fixtures)
 
 from brutal_scholar import discover
 from brutal_scholar.contracts import PAGE_MARK
@@ -226,7 +227,7 @@ def test_a_refused_link_is_never_sent(cli, use, monkeypatch):
             return transport.get(url, accept=accept, purpose=purpose)
     use(Guard())
     code, out = cli("sources", "fetch", "10.1234/file")
-    assert code == 0 and out["data"]["fetched"] is False and "refused" in out["data"]["reason"]
+    assert code == 0 and out["data"]["fetched"] is False and "not sent" in out["data"]["reason"]
     assert not any(r["url"].startswith("file:") for r in transport.requests)
 
 
