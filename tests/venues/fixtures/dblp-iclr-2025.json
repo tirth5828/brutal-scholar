@@ -1,0 +1,8 @@
+[
+  {"title": "Synthetic Fixture Paper One: Sparse Attention for Long Contexts", "authors": ["Ada Example", "Ben Sample"], "year": 2025, "venue": "ICLR", "ids": {"dblp": "conf/iclr/ExampleS25", "doi": null}},
+  {"title": "Synthetic Fixture Paper Two: Calibrated Uncertainty in Graph Networks", "authors": ["Cleo Placeholder"], "year": 2025, "venue": "ICLR", "ids": {"dblp": "conf/iclr/Placeholder25"}},
+  {"title": "Synthetic Fixture Paper Three: Curriculum Schedules for Diffusion Training", "authors": ["Dev Mock", "Eli Stub", "Fay Dummy"], "year": 2025, "venue": "ICLR", "ids": {"dblp": "conf/iclr/MockSD25"}},
+  {"title": "Synthetic Fixture Paper Four: Probing Linear Structure in Language Model Features", "authors": ["Gus Fake"], "year": 2025, "venue": "ICLR", "ids": {"dblp": "conf/iclr/Fake25"}},
+  {"title": "Synthetic Fixture Paper Five: Offline Reinforcement Learning with Conservative Critics", "authors": ["Hal Invented", "Ivy Madeup"], "year": 2025, "venue": "ICLR", "ids": {"dblp": "conf/iclr/InventedM25"}},
+  {"title": "Synthetic Fixture Paper Six: Equivariant Networks for Molecular Property Prediction", "authors": ["Jo Testcase"], "year": 2025, "venue": "ICLR", "ids": {"dblp": "conf/iclr/Testcase25"}}
+]
