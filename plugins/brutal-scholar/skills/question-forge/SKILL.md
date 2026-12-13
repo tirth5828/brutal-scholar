@@ -19,7 +19,7 @@ brutal-scholar tournament standings <idea folder> --json
 
 Take the first three candidates. Read their sections in `tournament.md` and the area chair's explanation of why they won. Read `prior-work.md`.
 
-For each candidate, write its section of `tournament.md`, as it is, to `forge/<cN>-r1/candidate.md` (`cN` is its id in the tournament, such as `c5`). Round 1 attacks it with the idea's `prior-work.md`, the stage's own search.
+For each candidate, write its section of `tournament.md`, as it is, to `forge/<cN>-r1/candidate.md` (`cN` is its id in the tournament, such as `c5`), unless a stopped run wrote it already. Round 1 attacks it with the idea's `prior-work.md`, the stage's own search.
 
 If `forge/` already exists, a run stopped midway: resume each candidate as "Resume a stopped run" below says.
 

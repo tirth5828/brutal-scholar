@@ -90,7 +90,7 @@ Repeat until the idea is done or the run must stop:
    brutal-scholar idea calls <id> <stage> <count> --model <model> --json
    ```
 
-   Count every subagent dispatched for this stage in this session, by you or by a subagent you started, retries and failed answers included. The model is the one the subagent ran on: the seat's `model` in `brutal-scholar persona panel --panel ideas --json`, or the `model` in the agent's file; for `inherit` or a general-purpose subagent without one, your own model's short name (`opus`, `sonnet`, `haiku`). Record the calls whether the stage finished, paused or failed, before you checkpoint or stop, so a resumed stage adds to its tally. A stage that started no subagent records nothing. The tally goes into the idea's `idea.md`; `brutal-scholar idea show <id> --json` gives it per stage and model (`data.calls`) and for the whole run (`data.calls_total`), and the brief reports the total.
+   Count every subagent dispatched for this stage in this session, by you or by a subagent you started, retries and failed answers included. The model is the one the subagent ran on: the seat's `model` as `brutal-scholar persona panel` lists it, or the `model` in the agent's file; for `inherit` or a general-purpose subagent without one, your own model's short name (`opus`, `sonnet`, `haiku`). Record the calls whether the stage finished, paused or failed, before you checkpoint or stop, so a resumed stage adds to its tally. A stage that started no subagent records nothing. The tally goes into the idea's `idea.md`; `brutal-scholar idea show <id> --json` gives it per stage and model (`data.calls`) and for the whole run (`data.calls_total`), and the brief reports the total.
 4. Checkpoint the stage:
 
    ```
@@ -119,7 +119,7 @@ It sends nothing. How the command counts:
 
 - `data.openalex.searches_left` is how many OpenAlex searches today still allows. The `openalex` row of `data.sources` gives the same number as `daily_searches_left` (null there means no budget is kept: treat it as plenty). The other sources have no daily count; they are only paced.
 - A `sources search` that asks OpenAlex spends 1 search. The default sources include OpenAlex; a search with `--source arxiv --source crossref --source core` spends none.
-- `sources refs` and `sources cites` spend 0.1 of a search each: OpenAlex charges a reference or citing-works query a tenth of a search, and the lookup of the work by its ID before it is free.
+- `sources refs` and `sources cites` spend 0.1 of a search each: OpenAlex charges a reference or citing-works query a tenth of a search, and the lookup of the work by its ID, which comes first, is free.
 - `sources get` and `sources fetch` spend nothing: a lookup by DOI, arXiv ID or OpenAlex ID is free, and the PDF comes from arXiv or the publisher, not from OpenAlex.
 - A search of the researcher's own library sends nothing and spends nothing.
 - `data.openalex.search_units_used` is what today's calls have spent, in searches; `data.openalex.requests` counts every OpenAlex request, the free ones included; `data.openalex.daily_cap` is the day's cap from the config (`openalex_daily_searches`).
