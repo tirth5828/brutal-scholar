@@ -32,6 +32,15 @@ class Config:
     openalex_daily_searches: int = 80                    # stay under the anonymous budget
     embed_threads: int | None = None                     # threads for the embedding model; None: all cores.
                                                          # BRUTAL_SCHOLAR_EMBED_THREADS and --threads win over it
+    # -- the shared core and both paths (contracts-v2) --------------------------
+    persona_models: dict = field(default_factory=dict)   # persona name -> opus | sonnet | haiku | inherit
+    panel_cap: int | None = None                         # most voting personas per panel; None: every lens that applies
+    venue_constraints: dict = field(default_factory=dict)  # within_days, rank_floor, ccf_floor, virtual_required,
+                                                           # open_access, max_fee_usd (venue-finder's hard filters)
+    idea_daily_runs: int = 3                             # full idea runs started per day
+    drop_folder: str = ""                                # where the phone drops captured seeds
+    capture_channel: str = ""                            # shortcut | remote | email | chat
+    review_embargo_default: bool = False                 # a new review is library-only unless told otherwise
 
     def to_dict(self) -> dict:
         return asdict(self)

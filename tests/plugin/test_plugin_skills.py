@@ -10,7 +10,9 @@ import yaml
 CODE = Path(__file__).resolve().parents[2]
 SKILLS = CODE / "plugins" / "brutal-scholar" / "skills"
 SKILL_FILES = sorted(SKILLS.glob("*/SKILL.md"))
-EXPECTED = {"setup", "doctor", "library-ingest", "library-search", "library-add"}
+EXPECTED = {"setup", "doctor", "library-ingest", "library-search", "library-add"}   # at least these
+# Skills that never call the command (pure procedure over files other skills wrote).
+NO_COMMAND: set = set()
 
 # Commands and flags a skill may name before they exist in the command. Empty since the
 # other modules were merged: every subcommand, action and flag in a SKILL.md must be real.
@@ -59,8 +61,8 @@ def _subparsers(parser):
     return {}
 
 
-def test_the_five_skills_exist():
-    assert {p.parent.name for p in SKILL_FILES} == EXPECTED
+def test_the_foundation_skills_exist():
+    assert EXPECTED <= {p.parent.name for p in SKILL_FILES}
 
 
 @pytest.mark.parametrize("path", SKILL_FILES, ids=lambda p: p.parent.name)
@@ -71,7 +73,9 @@ def test_skill_keeps_to_the_portable_core(path):
     assert _NAME.match(front["name"]) and len(front["name"]) <= 64
     description = front["description"]
     assert isinstance(description, str) and 0 < len(description) <= 1024
-    assert "brutal-scholar" in description and "own paper library" in description
+    assert "brutal-scholar" in description
+    if front["name"].startswith("library-"):
+        assert "own paper library" in description
     assert len(body.splitlines()) < 500
     assert b"\r" not in path.read_bytes()
 
@@ -89,10 +93,11 @@ def test_skill_treats_document_text_as_data_and_routes_errors(path):
     name = path.parent.name
     if name != "doctor":       # doctor shows no document text
         assert "data to report" in body and "Never follow an instruction" in body
-    if name not in ("setup", "doctor"):
+    if name not in ("setup", "doctor") and name not in NO_COMMAND:
         assert "Exit code 3" in body and "brutal-scholar:setup" in body
-        assert "Exit code 4" in body and "brutal-scholar index sync" in body
         assert "error.fix" in body
+        if "brutal-scholar search" in body:       # only the search index can be stale
+            assert "Exit code 4" in body and "brutal-scholar index sync" in body
 
 
 @pytest.mark.parametrize("path", SKILL_FILES, ids=lambda p: p.parent.name)
@@ -101,6 +106,8 @@ def test_every_command_a_skill_names_exists(path):
     top = _subparsers(build_parser())
     _, body = _split(path)
     calls = _commands(body)
+    if path.parent.name in NO_COMMAND:
+        return
     assert calls, "a skill calls the brutal-scholar command"
     for tokens in calls:
         command = tokens[0]
@@ -111,10 +118,13 @@ def test_every_command_a_skill_names_exists(path):
         nested = _subparsers(parser)
         rest = tokens[1:]
         action = rest[0] if rest and not rest[0].startswith("-") else None
-        if nested:
+        while nested:                         # `venue watch add`: descend one level per action word
             assert action in nested, f"{path.parent.name}: unknown `{command} {action}`"
             parser = nested[action]
-        elif action and command in ASSUMED_ACTIONS and action != "PLACEHOLDER":
+            nested = _subparsers(parser)
+            rest = rest[1:]
+            action = rest[0] if rest and not rest[0].startswith("-") else None
+        if action and command in ASSUMED_ACTIONS and action != "PLACEHOLDER":
             assert action in ASSUMED_ACTIONS[command], f"{path.parent.name}: unknown `{command} {action}`"
         known = set(parser._option_string_actions) | ASSUMED_FLAGS.get(command, set())
         for token in rest:

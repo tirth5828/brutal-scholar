@@ -74,6 +74,16 @@ class DataPaths:
     def personas(self) -> Path: return self.root / "personas"        # custom personas
     @property
     def board(self) -> Path: return self.root / "board"
+    @property
+    def inbox_done(self) -> Path: return self.inbox / "done"         # seeds already taken in
+    @property
+    def watch_list(self) -> Path: return self.venues / "watch.json"
+    @property
+    def watch_history(self) -> Path: return self.venues / "watch-history.jsonl"
+    @property
+    def teams(self) -> Path: return self.collab / "teams"
+    @property
+    def people(self) -> Path: return self.collab / "people"
 
     # -- state and logs --------------------------------------------------------
     @property
@@ -92,6 +102,10 @@ class DataPaths:
     def logs(self) -> Path: return self.root / "logs"
     @property
     def outbound_log(self) -> Path: return self.logs / "outbound.jsonl"  # every request that left
+    @property
+    def sent_log(self) -> Path: return self.logs / "sent.jsonl"          # every mail or invite sent after a yes
+    @property
+    def idea_runs(self) -> Path: return self.state / "idea-runs.jsonl"   # stage runs, for the daily budget
 
     # -- rebuildable caches (git-ignored) --------------------------------------
     @property
@@ -108,6 +122,10 @@ class DataPaths:
     def library_map(self) -> Path: return self.cache / "library-map.jsonl"   # entry id -> slug (store.py)
     @property
     def entries_cache(self) -> Path: return self.cache / "entries.jsonl"     # parsed entries for a full pass (store.py)
+    @property
+    def venue_cache(self) -> Path: return self.cache / "ccfddl"              # allconf.json, allacc.json
+    @property
+    def fulltext_cache(self) -> Path: return self.cache / "fulltext"
 
     def entry_dir(self, slug: str) -> Path:
         return self.library / slug
