@@ -644,8 +644,9 @@ def canonical_key(data: VenueData | None, text: str) -> tuple[str, bool]:
             return data.resolve(text), True
         except NotFound:
             pass
+    from .records import _RESERVED
     k = str(text or "").strip().lower()
-    if not _KEY.match(k):
+    if not _KEY.match(k) or k in _RESERVED:
         raise UsageError(f"{clean(text, 60)!r} is not a usable venue key.",
                          "Use lower-case letters, digits and dashes, such as `tmlr` or `neurips-ws-xai`.")
     return k, False
