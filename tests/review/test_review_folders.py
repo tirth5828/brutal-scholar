@@ -209,3 +209,20 @@ def test_status_says_when_the_draft_changed(cli, drafts):
     assert code == 0 and out["data"]["draft_changed"] is True and any("changed" in w for w in out["warnings"])
     code, by_slug = cli("review", "status", "paper-pdf")
     assert by_slug["data"]["id"] == rid
+
+
+@pytest.mark.parametrize("venue,track", [("ICLR", ""), ("Neural Information Processing Systems", ""),
+                                         ("iclr", "Datasets and Benchmarks"), ("iclr_2026", ""), ("a" * 41, ""),
+                                         ("", "")])
+def test_venue_and_track_must_be_keys_from_venue_find(cli, drafts, venue, track):
+    pdf = draft_pdf(drafts / "paper.pdf")
+    code, out = cli("review", "start", "--draft", pdf, "--venue", venue, "--year", 2026, "--track", track)
+    assert code == 2 and out["error"]["code"] == "USAGE"
+    assert "venue find" in out["error"]["fix"] or "--track" in out["error"]["fix"]
+
+
+def test_a_canonical_key_and_slug_track_are_accepted(cli, drafts):
+    pdf = draft_pdf(drafts / "paper.pdf")
+    code, out = cli("review", "start", "--draft", pdf, "--venue", "nips", "--year", 2026,
+                    "--track", "datasets-benchmarks")
+    assert code == 0 and out["data"]["venue"] == {"key": "nips", "year": 2026, "track": "datasets-benchmarks"}

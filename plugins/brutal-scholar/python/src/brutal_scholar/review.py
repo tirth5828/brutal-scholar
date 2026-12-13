@@ -39,6 +39,7 @@ DRAFT_SRC = "draft-src.tex"
 OUTBOUND = "outbound.jsonl"
 REPORT = "report.md"
 DISMISSALS = "dismissals.md"
+VENUE_KEY = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")   # ccfddl ids; a track is a slug of the same shape
 ANCHOR = "% @ {file}:{line}"
 ANCHOR_RE = re.compile(r"^% @ (.+):(\d+)$")
 ANCHOR_EVERY = 10                       # an anchor line at least every this many source lines
@@ -582,8 +583,14 @@ def start(paths: DataPaths, *, draft: str, pdf: str | None = None, latex: str | 
         raise UsageError(f"--latex must be a folder; {shown_path(latex_path)} is a file.",
                          "Pass the LaTeX project folder with --latex, or the main .tex file with --draft.")
     venue_key = (venue or "").strip()
-    if not venue_key:
-        raise UsageError("No venue was given.", "Pass the venue key from `brutal-scholar venue find` with --venue.")
+    if not VENUE_KEY.match(venue_key):
+        raise UsageError(f"{clean(venue_key, 80)!r} is not a venue key (lower-case letters, digits and dashes, "
+                         "at most 40).", "Run `brutal-scholar venue find <venue name>` and pass the key it returns "
+                         "with --venue.")
+    track = (track or "").strip()
+    if track and not VENUE_KEY.match(track):
+        raise UsageError(f"{clean(track, 80)!r} is not a track slug (lower-case letters, digits and dashes, such as "
+                         "main or datasets-benchmarks).", "Pass the track as a short slug with --track, or leave it out.")
     if not 1900 <= int(year) <= 2200:
         raise UsageError(f"{year} is not a plausible venue year.", "Pass the edition's year, such as --year 2026.")
     kind = _classify(draft_path)
