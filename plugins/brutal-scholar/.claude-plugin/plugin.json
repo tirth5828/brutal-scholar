@@ -4,5 +4,6 @@
   "description": "A key-free research assistant: a library of your papers, an idea bank and a brutal draft reviewer, on a data folder you own.",
   "author": { "name": "tirth5828" },
   "repository": "https://github.com/tirth5828/brutal-scholar",
+  "license": "MIT",
   "keywords": ["research", "papers", "library", "peer-review", "ideas"]
 }

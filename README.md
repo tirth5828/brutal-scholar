@@ -176,4 +176,4 @@ The demo fetches these 21 papers from arXiv when you install it; none ships with
 
 ## Licence
 
-brutal-scholar's own licence has not been chosen yet. See [LICENSE-PENDING.md](LICENSE-PENDING.md).
+brutal-scholar is released under the MIT licence: see [LICENSE](LICENSE). The data and papers it works with keep their own terms, as listed under "Credits" above: OpenAlex and dblp data are CC0, ccfddl is MIT, and each demo paper keeps the Creative Commons licence named in `plugins/brutal-scholar/demo/manifest.json`.

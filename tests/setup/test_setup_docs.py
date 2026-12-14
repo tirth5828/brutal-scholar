@@ -307,14 +307,14 @@ def test_readme_credits_every_demo_paper_with_its_licence():
     assert "demo/manifest.json" in readme()
 
 
-def test_the_licence_is_pending_and_no_licence_file_is_invented():
-    note = (CODE / "LICENSE-PENDING.md").read_text(encoding="utf-8")
-    paragraphs = [p for p in note.split("\n\n") if p.strip() and not p.startswith("#")]
-    assert len(paragraphs) == 1 and "before the public release" in note
-    assert "[LICENSE-PENDING.md](LICENSE-PENDING.md)" in readme()
-    for folder in (CODE, PLUGIN):
-        assert not any(p.name.upper().startswith(("LICENSE", "LICENCE")) and p.name != "LICENSE-PENDING.md"
-                       for p in folder.iterdir()), folder
+def test_the_licence_is_mit_and_every_manifest_says_so():
+    text = (CODE / "LICENSE").read_text(encoding="utf-8")
+    assert text.startswith("MIT License\n") and "Copyright (c) 2026 " in text
+    assert "THE SOFTWARE IS PROVIDED \"AS IS\"" in text
+    assert "[LICENSE](LICENSE)" in readme() and "MIT licence" in readme()
+    assert not (CODE / "LICENSE-PENDING.md").exists() and "LICENSE-PENDING" not in readme()
+    assert json.loads((PLUGIN / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))["license"] == "MIT"
+    assert re.search(r'^license = "MIT"$', (PLUGIN / "python" / "pyproject.toml").read_text(encoding="utf-8"), re.M)
 
 
 def test_readme_has_no_marketing_language():

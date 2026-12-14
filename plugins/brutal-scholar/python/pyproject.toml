@@ -3,6 +3,7 @@ name = "brutal-scholar"
 version = "0.1.0"
 description = "The library, search and ingest command behind the brutal-scholar plugin. Key-free."
 requires-python = ">=3.12,<3.13"
+license = "MIT"
 dependencies = [
     "pypdf>=7.2,<8",
     "lancedb>=0.42,<0.43",
