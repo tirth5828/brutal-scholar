@@ -3,11 +3,12 @@ import json
 import urllib.parse
 
 import pytest
-from disckit import ATTENTION_W, DBLP_TITLE, FAILURES, TOPIC, replay
+from disckit import ATTENTION_W, DBLP_TITLE, FAILURES, FALLBACK, NO_HIT, NO_HIT_ANY, NO_HIT_FIRST, TOPIC, replay
 
 from brutal_scholar.http import HOST_INTERVAL, HttpResponse, ReplayTransport
+from brutal_scholar.sources import arxiv as arxiv_mod
 from brutal_scholar.sources import dblp as dblp_mod
-from brutal_scholar.sources.arxiv import ArxivClient, topic_words
+from brutal_scholar.sources.arxiv import ArxivClient, specific_words, topic_queries, topic_words
 from brutal_scholar.sources.core import CoreClient, parse_hit, search_url
 from brutal_scholar.sources.dblp import DblpClient, normalise_stream_key
 from brutal_scholar.sources.openalex import OpenAlexClient
@@ -203,12 +204,56 @@ def test_arxiv_topic_search_ands_the_content_words():
     url = transport.requests[0]["url"]
     assert "search_query=all:retrieval%20AND%20all:augmented%20AND%20all:generation" in url
     assert "sortBy=relevance" in url and transport.requests[0]["purpose"] == "arxiv: topic search"
+    assert len(transport.requests) == 1                          # it found something: no fallback
+    assert lookup.sent == ["all:retrieval AND all:augmented AND all:generation"]
 
 
 def test_arxiv_topic_words_drop_operators_and_cap_the_count():
     assert topic_words("the AND or NOT andnot method for graphs") == ["method", "graphs"]
-    assert len(topic_words("a b c d e f g h i j k")) == 6
+    assert len(topic_words("a b c d e f g h i j k")) == 8
     assert topic_words('"quoted" (brackets) [x]') == ["quoted", "brackets", "x"]
+    assert topic_words("dense versus sparse retrievers during decoding across domains") == [
+        "dense", "sparse", "retrievers", "decoding", "domains"]
+
+
+def test_arxiv_requires_the_three_most_specific_words_and_ranks_by_all_of_them():
+    first, fallback = topic_queries(NO_HIT, (2020, 2025))
+    assert (first, fallback) == (NO_HIT_FIRST, NO_HIT_ANY)
+    # Generic research words are never required, however long: they only rank. The rest go by length.
+    first, _ = topic_queries("improving evaluation performance of hallucination detectors")
+    assert first == ("all:hallucination AND all:detectors AND (all:improving OR all:evaluation OR all:performance "
+                     "OR all:hallucination OR all:detectors)")
+    assert specific_words(["large", "language", "model", "hallucination", "probes"]) == ["hallucination", "probes"]
+    assert specific_words(["deep", "learning", "model"]) == ["deep", "learning", "model"]   # nothing but generic
+    # Three specific words or fewer: every word required, as before; the fallback asks for any of them.
+    assert topic_queries(TOPIC) == ["all:retrieval AND all:augmented AND all:generation",
+                                    "(all:retrieval OR all:augmented OR all:generation)"]
+    assert topic_queries("transformers") == ["all:transformers"]        # one word: nothing looser to try
+    assert topic_queries("the of and") == []
+
+
+def test_arxiv_falls_back_once_when_the_first_query_finds_nothing():
+    transport = replay(extra=(FALLBACK,))
+    lookup = ArxivClient(transport).search(NO_HIT, 5, (2020, 2025))
+    assert lookup.status == "ok" and len(lookup.works) == 5
+    assert lookup.sent == [NO_HIT_FIRST, NO_HIT_ANY]
+    assert [r["purpose"] for r in transport.requests] == ["arxiv: topic search", "arxiv: topic search, fallback"]
+    for r in transport.requests:                                 # -k and --year hold for both requests
+        assert r["url"].endswith("&sortBy=relevance&max_results=5") and "submittedDate:%5B2020" in r["url"]
+
+
+def test_arxiv_sends_no_second_fallback_and_none_after_a_refusal():
+    transport = ReplayTransport(FALLBACK)
+    empty = transport.responses[next(u for u in transport.responses if "all:retrieval%20AND" in u)]
+    transport.responses[next(u for u in transport.responses if u.startswith(f"{arxiv_mod.API}?search_query=%28"))] = empty
+    lookup = ArxivClient(transport).search(NO_HIT, 5, (2020, 2025))
+    assert lookup.status == "not_found" and len(transport.requests) == 2 and lookup.sent == [NO_HIT_FIRST, NO_HIT_ANY]
+
+    refused = ReplayTransport()
+    first_url = next(u for u in transport.responses if "all:retrieval%20AND" in u)
+    refused.add(first_url, status=429, body="Rate exceeded.", headers={"Content-Type": "text/plain"})
+    lookup = ArxivClient(refused).search(NO_HIT, 5, (2020, 2025))
+    assert lookup.status == "deferred" and len(refused.requests) == 1 and lookup.sent == [NO_HIT_FIRST]
 
 
 def test_core_search_on_its_recorded_answer():

@@ -177,38 +177,61 @@ class ArxivClient:
 
     # -- by topic (workstream A) -----------------------------------------------
     def search(self, query: str, max_results: int = 10, years: tuple[int, int] | None = None) -> Lookup:
-        """Records about these words, arXiv's relevance order.
+        """Records about these words, in arXiv's relevance order (Lucene's ranking).
 
-        Every content word must appear somewhere in the record (`all:` covers title,
-        abstract, authors and comments). A phrase query is not used: arXiv answers a
-        long quoted phrase with nothing. At most TOPIC_WORDS words are sent.
+        At most two requests, both at arXiv's pace through the transport (see `topic_queries`):
+        the most specific words required and every word ranking; then, only when arXiv answered
+        that with an empty feed, any of the words, best match first. The search_query
+        expressions sent are on the answer as `sent`, in order, so a prior-work table can list
+        them. A phrase query is not used: arXiv answers a long quoted phrase with nothing.
         """
-        words = topic_words(query)
-        if not words:
+        exprs = topic_queries(query, years)
+        if not exprs:
             return Lookup("error", reason="empty query", source=ARXIV)
-        expr = " AND ".join(f"all:{w}" for w in words)
-        if years:
-            expr += f" AND submittedDate:[{int(years[0])}01010000 TO {int(years[1])}12312359]"
-        url = (f"{API}?search_query={urllib.parse.quote(expr, safe=':')}&sortBy=relevance"
-               f"&max_results={max(1, min(100, int(max_results)))}")
-        response = self.transport.get(url, accept=ACCEPT, purpose="arxiv: topic search")
+        n = max(1, min(100, int(max_results)))
+        sent: list[str] = []
+        for expr, purpose in zip(exprs, ("arxiv: topic search", "arxiv: topic search, fallback")):
+            sent.append(expr)
+            lookup, empty = self._topic(expr, n, purpose)
+            if not empty:
+                break
+        lookup.sent = sent
+        return lookup
+
+    def _topic(self, expr: str, n: int, purpose: str) -> tuple[Lookup, bool]:
+        """One topic request: (the answer, whether arXiv answered with a feed holding no entries)."""
+        url = f"{API}?search_query={urllib.parse.quote(expr, safe=':')}&sortBy=relevance&max_results={n}"
+        response = self.transport.get(url, accept=ACCEPT, purpose=purpose)
         if response.status == 400 and response.body:
             _, problem = parse_feed(response.body)
-            return Lookup("error", reason=problem or "HTTP 400", source=ARXIV)
+            return Lookup("error", reason=problem or "HTTP 400", source=ARXIV), False
         bad = answer(response, ARXIV, ACCEPT)
         if bad is not None:
-            return bad
+            return bad, False
         works, problem = parse_feed(response.body)
         if problem:
-            return Lookup("error", reason=problem, source=ARXIV)
-        return Lookup("ok" if works else "not_found", works, source=ARXIV, from_cache=response.from_cache)
+            return Lookup("error", reason=problem, source=ARXIV), False
+        return Lookup("ok" if works else "not_found", works, source=ARXIV, from_cache=response.from_cache), not works
 
 
-TOPIC_WORDS = 6
+TOPIC_WORDS = 8          # content words kept from a topic query
+REQUIRED = 3             # of them, at most this many (the most specific) must appear; the rest only rank
 # Words arXiv's search ignores or that only narrow a query by chance. The Boolean words are dropped
 # so a query can never be read as an operator.
 _STOP = frozenset("a an and andnot are as at be by for from in into is it its of on or not the to via with "
-                  "we our this that using based".split())
+                  "we our this that using based about across after against among between both can do does "
+                  "during each how if no non nor out over per so such than their them then these they those "
+                  "through under upon versus vs what when where which while why within without".split())
+# Words in so many arXiv records that requiring one filters out nothing useful: they may rank, never require.
+_GENERIC = frozenset("""
+    algorithm algorithms analysis application applications approach approaches change changes data dataset
+    datasets deep effect effective effects efficiency efficient evaluate evaluating evaluation feature features
+    first framework frameworks general high improve improved improvement improving input inputs language large
+    learning level long low method methods model modeling modelling models network networks neural new novel
+    one output outputs paper performance problem problems propose proposed quality result results second short
+    simple studies study system systems task tasks technique techniques test three time toward towards trained
+    training two use used work
+""".split())
 
 
 def topic_words(query: str) -> list[str]:
@@ -218,3 +241,42 @@ def topic_words(query: str) -> list[str]:
         if w not in _STOP and w not in out:
             out.append(w)
     return out[:TOPIC_WORDS]
+
+
+def specific_words(words: list[str], n: int = REQUIRED) -> list[str]:
+    """The `n` most specific of these words, in their query order.
+
+    Generic words (and bare numbers) are left out; of the rest the longest count as the
+    most specific (longer words are rarer), the earlier first on a tie. When every word
+    is generic, the longest of them.
+    """
+    def generic(w: str) -> bool:
+        return w in _GENERIC or w.isdigit()
+    candidates = [i for i, w in enumerate(words) if not generic(w)] or list(range(len(words)))
+    keep = set(sorted(candidates, key=lambda i: (-len(words[i]), i))[:n])
+    return [w for i, w in enumerate(words) if i in keep]
+
+
+def topic_queries(query: str, years: tuple[int, int] | None = None) -> list[str]:
+    """The search_query expressions a topic search sends, in order; the second only if the first finds nothing.
+
+    First: the most specific words (`specific_words`) are required and every word ranks,
+    through a group that always matches (it holds the required words too), so arXiv's
+    relevance order rewards a record for each further word it has:
+        all:a AND all:b AND all:c AND (all:a OR all:b OR all:c OR all:d OR all:e)
+    When every word is required, the plain AND it has always sent. The fallback asks for
+    any of the words, best match first: (all:a OR ... OR all:e). One word has no fallback.
+    The year range, when given, is added to both.
+    """
+    words = topic_words(query)
+    if not words:
+        return []
+    required = specific_words(words)
+    anyword = "(" + " OR ".join(f"all:{w}" for w in words) + ")"
+    first = " AND ".join(f"all:{w}" for w in required)
+    if len(required) < len(words):
+        first += f" AND {anyword}"
+    exprs = [first] + ([anyword] if len(words) > 1 else [])
+    if years:
+        exprs = [f"{e} AND submittedDate:[{int(years[0])}01010000 TO {int(years[1])}12312359]" for e in exprs]
+    return exprs

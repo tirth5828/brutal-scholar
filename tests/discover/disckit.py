@@ -13,20 +13,28 @@ import pytest
 HERE = Path(__file__).resolve().parent
 FIXTURES = HERE / "fixtures"
 FAILURES = FIXTURES / "failures"
+FALLBACK = FIXTURES / "fallback"            # built offline: an arXiv query with no hits, then its fallback
 SOURCE_FIXTURES = HERE.parent / "sources" / "fixtures"
 
 TOPIC = "retrieval augmented generation"
+# A dry-run query that found nothing on arXiv when every word was required (fixtures/fallback, -k 5, 2020-2025).
+NO_HIT = "score fusion retrieval faithfulness monitor DPR BM25"
+NO_HIT_ANY = ("(all:score OR all:fusion OR all:retrieval OR all:faithfulness OR all:monitor OR all:dpr OR all:bm25)"
+              " AND submittedDate:[202001010000 TO 202512312359]")
+NO_HIT_FIRST = "all:retrieval AND all:faithfulness AND all:monitor AND " + NO_HIT_ANY
 DBLP_TITLE = "graph neural network oversmoothing"
 ATTENTION_W = "W2626778328"
 ATTENTION_PDF = "https://arxiv.org/pdf/1706.03762v7"
 
 
-def replay(budget: int | None = None):
-    """A ReplayTransport over both recordings. `budget` is OpenAlex's searches left (default: plenty)."""
+def replay(budget: int | None = None, extra: tuple = ()):
+    """A ReplayTransport over both recordings and the `extra` fixture folders (such as FALLBACK).
+    `budget` is OpenAlex's searches left (default: plenty)."""
     from brutal_scholar.http import UNLIMITED, ReplayTransport
     transport = ReplayTransport(FIXTURES, budget=UNLIMITED if budget is None else budget)
-    for url, rec in ReplayTransport(SOURCE_FIXTURES).responses.items():
-        transport.responses.setdefault(url, rec)
+    for folder in (SOURCE_FIXTURES, *extra):
+        for url, rec in ReplayTransport(folder).responses.items():
+            transport.responses.setdefault(url, rec)
     return transport
 
 
