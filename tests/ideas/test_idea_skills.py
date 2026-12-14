@@ -85,7 +85,7 @@ def test_intake_says_waiting_seeds_are_compared():
 
 def test_the_brief_template_has_likely_projects():
     brief = _skill("idea-brief")
-    template = brief[brief.index("# Brief: <id>"):brief.index("Keep it to about one page")]
+    template = brief[brief.index("# Brief: <id>"):brief.index("The brief is read in one sitting")]
     headings = re.findall(r"(?m)^## (.+)$", template)
     assert "Likely projects" in headings
     assert headings.index("Old ideas this touches") < headings.index("Likely projects") < headings.index("Files")

@@ -5,7 +5,7 @@ description: The last stage of the brutal-scholar idea pipeline. Writes an idea'
 
 # Idea brief
 
-Write the one page the researcher reads first. Everything in it comes from the stage files already in the idea's folder; this stage searches nothing and invents nothing.
+Write the short brief the researcher reads first, each section to the length Step 3 gives. Everything in it comes from the stage files already in the idea's folder; this stage searches nothing and invents nothing.
 
 ## Step 1. Read what the idea has
 
@@ -61,7 +61,7 @@ Write `brief.md` in the idea's folder, in this order:
 <how many searches, which sources, what was deferred, and the source-search allowance when prior-work.md says it was scaled down; "no close match found in this search" when that is what the search showed>
 
 ## Limits of this run
-- Subagent calls: <calls_total.calls> in all (<by_model, such as "opus 40, sonnet 160, haiku 12">), by stage: <by_stage, such as "tournament 50, forge 162">. Stages that started none recorded none; say "none recorded" when the total is 0.
+- Subagent calls: <calls_total.calls> recorded (<by_model, such as "opus 40, sonnet 160, haiku 12">), by stage: <by_stage, such as "tournament 50, forge 162">; not recorded for: <stages>.
 - <stages not run (quick mode), stages paused for the source budget and resumed, sources deferred, allowances scaled down>
 
 ## Files
@@ -69,10 +69,32 @@ Write `brief.md` in the idea's folder, in this order:
 (only the files that exist)
 
 ## Assumptions
-<the reading chosen at intake, and every assumption the stages recorded>
+<the reading chosen at intake, and the few assumptions that change what this brief says>
+Other assumptions: the Assumptions section of each stage's file.
 ```
 
-Keep it to about one page. The subagent calls are the run's cost in model use: report them exactly as `data.calls_total` gives them, never an estimate. Quote only passages that appear in the stage files, with their pages. Choose the papers to read first for what they teach about the question, not for their citation counts.
+The brief is read in one sitting: keep each section to its length.
+
+| Section | Length |
+|---|---|
+| Research question | one or two sentences, or the "not yet defensible" line |
+| Closest work | two to four bullets, one quote and one or two sentences each |
+| Read first | two or three lines |
+| Candidates | the table, at most the top five; the rest are in `tournament.md` |
+| Risks | three to five bullets, one line each |
+| Minimal experiment | one paragraph, at most five lines |
+| Old ideas this touches | one line per idea, or "None." |
+| Likely projects | one line per project, or "None found." |
+| What was searched | two to four lines |
+| Limits of this run | one line per limit, at most six |
+| Files | one line |
+| Assumptions | the reading chosen at intake and at most five more, one line each, then the pointer to the stage files |
+
+Every stage records its own assumptions under "Assumptions" in its file; never copy those lists here. Name in the brief only the ones that change what it says (a reading, a scope cut, a stage that ran without a source), and end the section with the pointer.
+
+**Calls not recorded.** The subagent calls are the run's cost in model use: report them exactly as `data.calls_total` gives them, never an estimate. The tournament and the forge always start subagents (their persona panels). When one of them is in `data.stages` (it ran) but has no count in `data.calls_total.by_stage`, its calls were never recorded (it ran before calls were recorded, or the run stopped before it recorded them): list it after "not recorded for:", such as "not recorded for: tournament, forge", never as 0, and never present the recorded total as the run's whole cost. When every stage that ran has its count, or neither ran (quick mode), write "not recorded for: none".
+
+Quote only passages that appear in the stage files, with their pages. Choose the papers to read first for what they teach about the question, not for their citation counts.
 
 ## Step 4. Checkpoint
 

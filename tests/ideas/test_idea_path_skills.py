@@ -234,7 +234,7 @@ def test_the_forge_run_alone_records_its_own_calls():
 
 def test_the_brief_reports_the_runs_subagent_calls_in_its_limits():
     brief = _skill("idea-brief")
-    template = brief[brief.index("# Brief: <id>"):brief.index("Keep it to about one page")]
+    template = brief[brief.index("# Brief: <id>"):brief.index("The brief is read in one sitting")]
     headings = re.findall(r"(?m)^## (.+)$", template)
     assert "Limits of this run" in headings
     limits = _between(template, "## Limits of this run", "## Files")
@@ -243,20 +243,12 @@ def test_the_brief_reports_the_runs_subagent_calls_in_its_limits():
 
 
 # -- 8. the third dry run (12/14): the cache, the hops, the brief's length and cost, first authors -----------
-
 def test_lit_review_counts_every_search_call_cached_or_not_and_says_so_once():
     lit = _skill("lit-review")
     step0 = _section(lit, "## Step 0.")
     assert "Count every `sources search` call, even one answered from the cache" in step0
     assert "the command does not say when an answer was cached" in step0
     assert lit.count("from the cache") == 1
-
-
-def test_the_forge_and_the_review_name_a_paper_by_its_records_first_author():
-    for name in ("question-forge", "lit-review"):
-        text = _skill(name)
-        assert "by the first author its record lists" in text, name
-        assert "never a later author" in text, name
 
 
 def test_prior_work_search_does_not_count_hops_against_the_allowance():
@@ -269,3 +261,52 @@ def test_prior_work_search_does_not_count_hops_against_the_allowance():
         before = pws[max(0, m.start() - 60):m.start()]
         assert re.search(r"not count(ed)?\s*$|one call\s*$|`sources search` calls sent\s*$", before), before
     assert "`refs`, `cites`, `get` and `fetch` calls are not counted against the allowance" in _budget()
+
+
+def _brief_template():
+    brief = _skill("idea-brief")
+    return brief, brief[brief.index("# Brief: <id>"):brief.index("```", brief.index("# Brief: <id>"))]
+
+
+def test_the_brief_gives_each_section_a_length_instead_of_one_page():
+    brief, template = _brief_template()
+    assert "about one page" not in brief and "the one page" not in brief
+    headings = re.findall(r"(?m)^## (.+)$", template)
+    lengths = _between(brief, "| Section | Length |", "\n\n")
+    rows = re.findall(r"(?m)^\| ([^|]+?) \| ([^|]+?) \|$", lengths)
+    assert [name for name, _ in rows[1:]] == headings
+    assert all(length.strip() for _, length in rows[1:])
+
+
+def test_the_brief_keeps_long_assumption_lists_in_the_stage_files():
+    brief, template = _brief_template()
+    assumptions = template[template.index("## Assumptions"):]
+    assert "the reading chosen at intake" in assumptions
+    assert "the Assumptions section of each stage's file" in assumptions
+    assert "every assumption the stages recorded" not in brief
+
+
+def test_the_brief_says_which_stages_had_no_calls_recorded_never_zero_cost():
+    brief, template = _brief_template()
+    limits = _between(template, "## Limits of this run", "## Files")
+    assert "not recorded for: <stages>" in limits
+    assert 'say "none recorded" when the total is 0' not in brief
+    rule = _between(brief, "**Calls not recorded.**", "\n\n")
+    for name in ("`data.stages`", "`data.calls_total.by_stage`", "tournament", "forge", "not recorded for:"):
+        assert name in rule, name
+    assert "never as 0" in rule
+    record = _section(_skill("idea-pipeline"), "## Step 2.")
+    record = record[record.index("3. Record the subagent calls"):record.index("4. Checkpoint the stage")]
+    assert "not recorded for:" in record and "never as 0" in record
+
+
+def test_the_fields_the_calls_rule_reads_are_what_idea_show_returns(cli, new_idea):
+    out = cli("idea", "show", new_idea())[1]["data"]
+    assert isinstance(out["stages"], dict) and "by_stage" in out["calls_total"]
+
+
+def test_the_forge_and_the_review_name_a_paper_by_its_records_first_author():
+    for name in ("question-forge", "lit-review"):
+        text = _skill(name)
+        assert "by the first author its record lists" in text, name
+        assert "never a later author" in text, name
