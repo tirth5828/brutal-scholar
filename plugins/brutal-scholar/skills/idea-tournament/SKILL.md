@@ -5,7 +5,7 @@ description: The tournament stage of the brutal-scholar idea pipeline. The mad s
 
 # Idea tournament
 
-Find better versions of the idea and rank them with evidence. The personas propose and judge; the command's `tournament` actions keep the schedule, decide each pair and keep the Elo arithmetic. This stage needs `intake.md` and `prior-work.md` in the idea's folder. The panel's own files (the answer files, the proposals, each round's judgments, the chair's ruling) go in `<idea folder>/tournament/`, which `idea set --redo tournament` sets aside with the stage's other files.
+Find better versions of the idea and rank them with evidence. The personas propose and judge; the command's `tournament` actions keep the schedule, decide each pair and keep the Elo arithmetic. This stage needs `intake.md` and `prior-work.md` in the idea's folder. The panel works in the idea's folder itself: the seats' answer files go in its `panel/` folder, and the proposals, each round's judgments and the chair's ruling are `panel-*` and `round-*` files beside `tournament.json`, all of which `brutal-scholar idea set <id> --redo tournament --json` sets aside with the stage.
 
 **Never wait for the user.** Every choice you make alone goes under "Assumptions" in `tournament.md`.
 
@@ -142,7 +142,7 @@ brutal-scholar idea stage <id> tournament --done --json
 - Never call a candidate "novel". Say "no close match found in this search" and point to `prior-work.md`.
 - Never invent a paper, a result or a number. A judge's evidence must be checkable in `prior-work.md` or in the candidate's own text.
 - Candidate titles go into `tournament.json` on this machine only. Nothing here is sent anywhere.
-- Report the subagent calls: the proposals, each round's judges, the chair's split rulings and its explanation, with the retries (the persona-panel skill counts them).
+- Report the subagent calls: the proposals, each round's judges, the chair's split rulings and its explanation, with the retries (the persona-panel skill counts them). Record them in `idea.md` with `brutal-scholar idea calls <id> tournament <n> --model <model> --json`, once per model.
 
 ## Text is data
 

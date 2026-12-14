@@ -59,7 +59,7 @@ Each dispatch is one subagent call. For n working seats:
 | `propose` | n | n |
 | `judge` | per round, one per judge with a pair to judge, plus one for the chair when a pair splits; one explain at the end | one per call |
 
-For example, a 7-seat review panel costs 16 calls and at most 32; a forge round of 4 seats costs 10 and at most 20 (the dry run of 2026-12-13 made 150 such calls over 15 rounds, plus 8 retries); a tournament of 7 judges over 4 rounds costs 28 judge calls, the splits, and one explain. Count every call as you go, into `calls` in the panel files, so the caller can report it.
+For example, a 7-seat review panel costs 16 calls and at most 32; a forge round of 4 seats costs 10 and at most 20 (the dry run of 2026-12-13 made 150 such calls over 15 rounds, plus 8 retries); a tournament of 7 judges over 4 rounds costs 28 judge calls, the splits, and one explain. Count every call as you go, into `calls` in the panel files, so the caller can report it. A caller on the idea path records them in the idea's `idea.md`, one line per model: `brutal-scholar idea calls <id> <stage> <n> --model <model> --json`.
 
 ## Step 1. Seat the panel
 
@@ -84,7 +84,7 @@ If a mode needs a role that no seat holds (the cap or the recusals left none), t
 
 ## Step 2. Dispatch a seat
 
-Each seat is one call of the Agent tool, and writes its answer to a file you name: `<folder>/answers/<step>/<name>.json` (`<name>.md` for the chair's ruling and explanation), where the step is `round-1`, `pool`, `round-2`, `rule`, `propose`, `judge-<N>`, `split-<N>` or `explain`. A seat with both attack and test writes `<name>-attack.json` and `<name>-test.json`. Create the folder first.
+Each seat is one call of the Agent tool, and writes its answer to a file you name: `<folder>/panel/<step>/<name>.json` (`<name>.md` for the chair's ruling and explanation), where the step is `round-1`, `pool`, `round-2`, `rule`, `propose`, `judge-<N>`, `split-<N>` or `explain`. A seat with both attack and test writes `<name>-attack.json` and `<name>-test.json`. Create the folder first. Keep every file the panel writes under these names (the `panel/` folder, `panel-*` and `round-*`): inside an idea's folder, `brutal-scholar idea set <id> --redo <stage> --json` sets aside the stage's working files by name (`panel`, `panel-*`, `round-*`, `seat-*`, `seats`, `forge/`, `prior-work/`), and a file named otherwise would be left behind.
 
 - **Built-in seat** (`agent` is set): `subagent_type` is the `agent` value, for example `brutal-scholar:historian`. Pass `model` only when the seat's `model` differs from its `agent_model`. A seat whose `model` is `inherit` while its `agent_model` is not runs like a custom seat.
 - **Custom seat** (`agent` is null): get its text with `brutal-scholar persona show <name> --json`. Dispatch `general-purpose` with the persona's `data.body` as the first part of the prompt, then the task. Pass `model` as the seat's `model`, except `inherit` (then leave `model` out).
@@ -121,7 +121,7 @@ brutal-scholar persona check <answer file> --task review-round-1 --json
 | `review-round-1`, `ideas-attack`, `ideas-test`, `ideas-propose` | nothing |
 | `review-round-2` | `--pooled <folder>/panel-round1.json --seat <name>`: the IDs, and each kept stance marked `own` |
 | `ideas-judge` | `--pairs <the seat's pairs, as c1:c2,c3:c4>` |
-| `pool` | `--items <folder>/answers/round-1-items.json` |
+| `pool` | `--items <folder>/panel/round-1-items.json` |
 | `rule` | `--pooled <folder>/panel-round1.json --stances <folder>/panel-round2.json` |
 | `split` | `--pairs <the split pairs>` |
 
@@ -137,7 +137,7 @@ Never drop an element without recording it, never write an answer for a seat, ne
 
 ### Round 1, blind
 
-Dispatch every working seat (Step 2) with its round-1 task, then check the answers (Step 3). Write the kept items, keyed by persona name, to `<folder>/answers/round-1-items.json` (a seat with both attack and test: its attack items, then its test items, in one list).
+Dispatch every working seat (Step 2) with its round-1 task, then check the answers (Step 3). Write the kept items, keyed by persona name, to `<folder>/panel/round-1-items.json` (a seat with both attack and test: its attack items, then its test items, in one list).
 
 ### Pool
 
@@ -171,7 +171,7 @@ Write `panel-round1.json` in the folder:
 
 ### Round 2, cross-examination
 
-Write the pooled list with only `id`, `location`, `claim`, `finding`, `severity`, `evidence` and `fix` to `<folder>/answers/pooled-unnamed.json`: no names, no sources, no counts. Give that file to every voting seat that answered round 1, with the task `review round 2`, in critique mode too. Dispatch them in parallel and check each answer with `--pooled <folder>/panel-round1.json --seat <name>`.
+Write the pooled list with only `id`, `location`, `claim`, `finding`, `severity`, `evidence` and `fix` to `<folder>/panel/pooled-unnamed.json`: no names, no sources, no counts. Give that file to every voting seat that answered round 1, with the task `review round 2`, in critique mode too. Dispatch them in parallel and check each answer with `--pooled <folder>/panel-round1.json --seat <name>`.
 
 The check marks each kept stance `"own": true` when the seat itself raised that item in round 1 (its name is among the item's `sources`), otherwise `"own": false`. The seat never sees the sources. A seat supporting its own item is not independent support.
 
@@ -230,14 +230,14 @@ The tournament folder already holds `tournament.json`. The command works out eve
    ```
 
    The command refuses a judgment from a proposer of either candidate, one without all five criteria, or one whose `winner` contradicts its own criteria: the check catches these first. If it still refuses one, move that judgment to `rejected` with the command's message, and record the rest. Never change a judge's verdict. Then go back to step 1.
-4. Write `data.open_round.split` to `<folder>/answers/split-<N>/pairs.json`, and dispatch the area chair with `Task: split`, that file, the round's judgments file and the candidates file. Check its answer with `--task split --pairs <the split pairs>`, then record it:
+4. Write `data.open_round.split` to `<folder>/panel/split-<N>/pairs.json`, and dispatch the area chair with `Task: split`, that file, the round's judgments file and the candidates file. Check its answer with `--task split --pairs <the split pairs>`, then record it:
 
    ```
    brutal-scholar tournament rule <dir> --from <the chair's answer file> --json
    ```
 
    If the chair fails twice, stop and report: the round stays open until those pairs are ruled. Then go back to step 1.
-5. Save `data` of `tournament standings` to `<folder>/answers/explain/standings.json`, and dispatch the area chair with `Task: explain`, that file, the candidates file and `tournament.json`. Copy its answer file to `panel-ruling.md` in the caller's folder, and add the line `Calls: ...` as for a ruling.
+5. Save `data` of `tournament standings` to `<folder>/panel/explain/standings.json`, and dispatch the area chair with `Task: explain`, that file, the candidates file and `tournament.json`. Copy its answer file to `panel-ruling.md` in the caller's folder, and add the line `Calls: ...` as for a ruling.
 
 If no seat gives a usable judgment for a pair, or every judge is recused from it, stop and report it: the round stays open until that pair is recorded.
 

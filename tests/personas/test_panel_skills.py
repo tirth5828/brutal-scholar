@@ -35,7 +35,7 @@ PANEL = body("persona-panel")
 
 def test_a_seat_writes_its_answer_to_a_named_file_and_the_file_is_what_counts():
     step2 = section(PANEL, "## Step 2.", "## Step 3.")
-    assert "writes its answer to a file you name: `<folder>/answers/<step>/<name>.json`" in step2
+    assert "writes its answer to a file you name: `<folder>/panel/<step>/<name>.json`" in step2
     assert "Answer file: <full path>" in step2
     step3 = section(PANEL, "## Step 3.", "## Mode audit")
     assert "Read the answer from the file, never from the seat's message" in step3
@@ -108,10 +108,24 @@ def test_the_ruling_is_checked_in_its_fixed_form():
     assert "` (narrowed)` or ` (sub-point withdrawn)`" in ruling
 
 
+def test_every_file_the_panel_writes_is_set_aside_by_idea_redo():
+    """`idea set --redo` sets an idea stage's working files aside by name: panel, panel-*, round-*, seat-*, seats."""
+    import fnmatch
+    names = set(re.findall(r"<folder>/([a-z0-9<>-]+)[/.]", PANEL)) | set(re.findall(r"`(panel-[a-z0-9]+\.[a-z]+)`", PANEL))
+    names |= set(re.findall(r"`(round-<N>-judgments\.json)`", PANEL))
+    assert names and "/answers/" not in PANEL
+    for name in names:
+        assert any(fnmatch.fnmatchcase(name, p) for p in ("panel", "panel-*", "round-*", "seat-*", "seats")), name
+    assert "--redo <stage>" in PANEL
+    tour = body("idea-tournament")
+    assert "seats' answer files go in its `panel/` folder" in tour and "<idea folder>/tournament/" not in tour
+
+
 def test_the_cost_of_a_panel_is_documented_and_reported():
     cost = section(PANEL, "## Models and cost", "## Step 1.")
     assert "2n + 2: n in round 1, the chair's pool, n in round 2, the chair's ruling" in cost
     assert "one per call" in cost and "Count every call" in cost
+    assert "brutal-scholar idea calls <id> <stage> <n> --model <model> --json" in cost
     report = section(PANEL, "## Report back")
     assert "the subagent calls: first tries, retries and the total" in report
 
