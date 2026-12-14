@@ -140,6 +140,38 @@ def test_an_openalex_budget_of_zero_is_a_deferral_and_exit_0(cli, use):
     assert any("Deferred for now: openalex" in w for w in out["warnings"])
 
 
+def test_searches_during_an_openalex_outage_are_deferred_at_once_with_the_reason(cli, use, paths):
+    """The dry run of 2026-12-14: OpenAlex answered 503 and 504 for 14 minutes. The first search pays one
+    quick retry; the searches after it, each a separate command, defer OpenAlex without a request or a wait."""
+    import json as _json
+    from sources.srckit import FakeClock, FakeOpener          # the transport tests' fakes: no socket
+    from brutal_scholar.http import HttpTransport
+    clock = FakeClock()
+    crossref = (200, {"Content-Type": "application/json"}, _json.dumps({"message": {"items": []}}).encode())
+
+    class ByHost(FakeOpener):
+        def open(self, request, timeout=None):
+            self.answers = [(503, {}, b"down")] if "openalex" in request.full_url else [crossref]
+            return super().open(request, timeout)
+
+    opener = ByHost()
+    use(HttpTransport(paths, clock=clock, sleep=clock.sleep, opener=opener))
+    pair = ("--source", "openalex", "--source", "crossref")
+    code, out = cli("sources", "search", "faithfulness monitoring decoding", *pair)
+    assert code == 0 and out["data"]["deferred"] == [{"source": "openalex", "reason": "source error (HTTP 503)"}]
+    assert clock.slept == [pytest.approx(3.0)]
+    sent = len(opener.requests)
+    for query in ("hybrid retrieval score fusion", "retrieval score features hallucination"):
+        clock.now += 60
+        code, out = cli("sources", "search", query, *pair)
+        assert code == 0 and out["data"]["searched"][1]["source"] == "crossref"
+        (deferred,) = out["data"]["deferred"]
+        assert deferred["source"] == "openalex" and deferred["reason"].startswith("source resting (server error, ")
+        assert any("Deferred for now: openalex" in w for w in out["warnings"])
+    assert len(opener.requests) == sent + 2                     # Crossref only
+    assert clock.slept == [pytest.approx(3.0)]                   # and nothing waited
+
+
 def test_a_live_429_from_core_is_a_deferral_and_the_rest_still_answer(cli, use):
     transport = replay()
     transport.responses.update(ReplayTransport(FAILURES).responses)

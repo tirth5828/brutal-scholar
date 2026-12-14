@@ -84,7 +84,21 @@ def answer(response, source: str, accept: str = "application/json") -> Lookup | 
         return Lookup("not_found", source=source, from_cache=response.from_cache)
     if outcome in ("client_error", "refused"):
         return Lookup("error", reason=reason or f"HTTP {response.status}", source=source)
-    return Lookup("deferred", reason=_DEFERRED.get(outcome, outcome), source=source)
+    return Lookup("deferred", reason=_deferred_reason(outcome, response), source=source)
+
+
+_RESTING = re.compile(r"^cooling-off: \S+ ([a-z ]+), (\d+) s left$")
+
+
+def _deferred_reason(outcome: str, response) -> str:
+    """Why a source is deferred, in a few words. A host resting says why it rests and for how long
+    ("source resting (server error, 287 s left)"); a server error gives its status."""
+    if outcome == "cooling_off":
+        m = _RESTING.match(getattr(response, "error", "") or "")
+        return f"source resting ({m.group(1)}, {m.group(2)} s left)" if m else "source resting"
+    if outcome == "server_error" and response.status:
+        return f"source error (HTTP {response.status})"
+    return _DEFERRED.get(outcome, outcome)
 
 
 def budget_left(transport, host: str) -> int | None:
