@@ -214,6 +214,23 @@ def test_searches_during_an_openalex_outage_are_deferred_at_once_with_the_reason
     assert clock.slept == [pytest.approx(3.0)]                   # and nothing waited
 
 
+def test_sources_search_does_not_say_when_an_answer_was_cached(cli, use, paths):
+    """lit-review counts its `sources search` calls; whether a cached answer counts follows from this:
+    the same search sent, then answered from the cache, gives the same output."""
+    import json
+    from sources.srckit import FakeClock, FakeOpener
+    from brutal_scholar.http import HttpTransport
+    body = json.dumps({"meta": {"count": 1}, "results": [{"id": "https://openalex.org/W1", "title": "A Paper",
+                                                          "publication_year": 2024}]}).encode()
+    opener, clock = FakeOpener((200, {"Content-Type": "application/json"}, body)), FakeClock()
+    use(HttpTransport(paths, clock=clock, sleep=clock.sleep, opener=opener))
+    sent = cli("sources", "search", "retrieval augmented generation", "--source", "openalex")
+    cached = cli("sources", "search", "retrieval augmented generation", "--source", "openalex")
+    assert len(opener.requests) == 1 and sent[0] == cached[0] == 0
+    assert sent[1]["data"] == cached[1]["data"] and sent[1]["data"]["results"]
+    assert "cache" not in json.dumps(cached[1]).lower()
+
+
 def test_a_live_429_from_core_is_a_deferral_and_the_rest_still_answer(cli, use):
     transport = replay()
     transport.responses.update(ReplayTransport(FAILURES).responses)

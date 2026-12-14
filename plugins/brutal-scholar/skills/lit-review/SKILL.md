@@ -20,7 +20,7 @@ brutal-scholar sources budget --json
 Read `data.openalex.searches_left`.
 
 - Fewer than 30 OpenAlex searches left: in a pipeline run, stop without checkpointing and say "lit-review paused: <N> OpenAlex searches left, gate 30"; the pipeline resumes it after the daily reset. When the user asked for the review directly, tell them what is left and offer a smaller review (fewer themes, no hops, abstracts only) or waiting until tomorrow.
-- Otherwise go on. Keep count: never send more than 20 `sources search` calls. Check again before the citation hops (Step 2.3).
+- Otherwise go on. Keep count: never send more than 20 `sources search` calls. Count every `sources search` call, even one answered from the cache: the command does not say when an answer was cached. (A cached answer spends no OpenAlex search, so `searches_left` may drop by less than your count.) Check again before the citation hops (Step 2.3).
 
 ## Step 1. Know what the review is for
 
@@ -98,11 +98,11 @@ Open problems: <a paragraph; cite [key]>
 - <every choice made alone>
 ```
 
-Cite with BibTeX keys in square brackets. Take quotes and numbers only from the text read; never from memory.
+Cite with BibTeX keys in square brackets. Take quotes and numbers only from the text read; never from memory. When the text names a paper by its authors, name it by the first author its record lists (the first of `authors` in its `sources get` or `sources search` record, or in its library entry), then "et al." and the year: never a later author, and never a name remembered from elsewhere.
 
 ## Step 5. Write refs.bib
 
-One BibTeX entry per cited paper, built from the records `sources get` returned. Keys are the first author's family name, the year and the first word of the title, in lower case, for example `hu2021lora`; add `b`, `c` on a clash. Fill only fields the record has (author, title, year, venue as `booktitle` or `journal`, `doi`, `eprint` with `archivePrefix = {arXiv}`, `url`). Never invent a page range, a volume or a venue.
+One BibTeX entry per cited paper, built from the records `sources get` returned. The venue and year are the published version's when a source knows it, else the arXiv preprint's. When `sources get` warned that the published version was not checked (OpenAlex could not answer), run it again before writing that entry; if it still cannot check, write the preprint's and note it under "Assumptions". Keys are the first author's family name, the year and the first word of the title, in lower case, for example `hu2021lora`; add `b`, `c` on a clash. Fill only fields the record has (author, title, year, venue as `booktitle` or `journal`, `doi`, `eprint` with `archivePrefix = {arXiv}`, `url`). Never invent a page range, a volume or a venue.
 
 ## Step 6. Add every cited paper as a lead, linked to the idea
 

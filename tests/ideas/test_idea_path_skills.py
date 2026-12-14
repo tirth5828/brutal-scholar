@@ -240,3 +240,20 @@ def test_the_brief_reports_the_runs_subagent_calls_in_its_limits():
     limits = _between(template, "## Limits of this run", "## Files")
     assert "Subagent calls" in limits and "calls_total" in limits
     assert "`data.calls_total`" in _section(brief, "## Step 1.")
+
+
+# -- 8. the third dry run (12/14): the cache, the hops, the brief's length and cost, first authors -----------
+
+def test_lit_review_counts_every_search_call_cached_or_not_and_says_so_once():
+    lit = _skill("lit-review")
+    step0 = _section(lit, "## Step 0.")
+    assert "Count every `sources search` call, even one answered from the cache" in step0
+    assert "the command does not say when an answer was cached" in step0
+    assert lit.count("from the cache") == 1
+
+
+def test_the_forge_and_the_review_name_a_paper_by_its_records_first_author():
+    for name in ("question-forge", "lit-review"):
+        text = _skill(name)
+        assert "by the first author its record lists" in text, name
+        assert "never a later author" in text, name

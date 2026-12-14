@@ -128,7 +128,7 @@ Search of the revision: <the queries run, the calls against the allowance, the c
 - <every choice made alone>
 ```
 
-Take quotes and pages only from the prior-work files; never quote from memory.
+Take quotes and pages only from the prior-work files; never quote from memory. Name a paper by its title, or by the first author its record lists (the first of `authors` in its `sources search` or `sources get` record; `brutal-scholar sources get <id> --purpose <idea id> --json` gives it and spends no search), then "et al." and the year: never a later author, and never a name remembered from elsewhere.
 
 ## Step 5. Set the state
 
