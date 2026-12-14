@@ -44,7 +44,7 @@ For each theme, write two or three short queries (a few words each, never the se
    brutal-scholar sources search "<theme query>" -k 10 --purpose <id> --json
    ```
 
-   `data.results` are merged across sources; `in_library` is the entry id when the researcher already has the paper. `data.deferred` lists sources skipped because they were down or out of budget: record them.
+   `data.results` are merged across sources; `in_library` is the entry id when the researcher already has the paper. `data.deferred` lists sources skipped because they were down or out of budget, with the reason: record them. A source resting after server errors or a rate limit says how long it rests, such as `source resting (server error, 240 s left)`; every search until then defers it at once, so never spend a call retrying it alone before then.
 3. **One citation hop** from the 3 to 5 anchor papers (the closest work in `prior-work.md`), backward and forward. First check the budget again: with fewer than 11 OpenAlex searches left (the hops' one search plus the 10 kept for other work), skip the hops and say so under "Searches". Otherwise:
 
    ```

@@ -310,3 +310,17 @@ def test_the_forge_and_the_review_name_a_paper_by_its_records_first_author():
         text = _skill(name)
         assert "by the first author its record lists" in text, name
         assert "never a later author" in text, name
+
+
+def test_the_skills_read_a_resting_source_the_way_the_command_reports_it():
+    """A source resting after server errors or a rate limit is deferred at once with the time left; a
+    search sent before then cannot reach it, so a call spent retrying it alone is wasted (the dry run
+    spent 3 of lit-review's 20 that way)."""
+    from brutal_scholar.http import HttpResponse
+    from brutal_scholar.sources import answer
+    said = answer(HttpResponse(status=0, error="cooling-off: api.openalex.org server error, 240 s left"), "openalex")
+    assert said.reason == "source resting (server error, 240 s left)"
+    for name, where in (("lit-review", "## Step 2."), ("prior-work-search", "## Step 4.")):
+        text = _section(_skill(name), where)
+        assert "`source resting (server error, 240 s left)`" in text, name
+        assert "never spend a call retrying it alone before then" in text, name
