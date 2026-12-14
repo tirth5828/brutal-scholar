@@ -345,25 +345,107 @@ def test_a_429_with_retry_after_is_honoured_then_succeeds(make_transport, clock,
 
 
 def test_retry_after_is_clamped_to_60_seconds(make_transport, clock):
-    opener = FakeOpener((503, {"Retry-After": "86400"}, b""), ok())
+    opener = FakeOpener((429, {"Retry-After": "86400"}, b""), ok())
     assert make_transport(opener).get(ARXIV).status == 200
     assert clock.slept == [pytest.approx(60.0)]
 
 
 def test_backoff_grows_and_stops_after_three_attempts_then_the_host_rests(make_transport, clock, paths):
-    opener = FakeOpener((503, {}, b"down"))
+    opener = FakeOpener((429, {}, b"slow down"))
     t = make_transport(opener)
     r = t.get("https://api.crossref.org/works/10.1%2Fx")
-    assert r.status == 503 and len(opener.requests) == 3
+    assert r.status == 429 and len(opener.requests) == 3
     assert clock.slept == [pytest.approx(2.0), pytest.approx(4.0)]
     again = t.get("https://api.crossref.org/works/10.1%2Fother")
     assert again.status == 0 and classify(again)[0] == "cooling_off"
     assert len(opener.requests) == 3                          # resting: nothing was sent
     assert t.cooloff("api.crossref.org")[0] > 0
-    clock.now += 200                                          # the rest is over
+    clock.now += 301                                          # the rest is over
     assert t.cooloff("api.crossref.org") == (0.0, "")
     t.get("https://api.crossref.org/works/10.1%2Fother")
     assert len(opener.requests) > 3
+
+
+# --------------------------------------------------------------------------- a server outage
+# The dry run of 2026-12-14: OpenAlex answered 503 and 504 from 00:47 to 01:01 UTC. Each search
+# was tried 3 times about 60 s apart (the 503s carried a Retry-After the transport waited out, up
+# to its 60 s cap), so one search took over two minutes, and one that started after the 2-minute
+# rest waited all over again. A 5xx now costs one quick retry, then the host rests for minutes and
+# every later request to it, from any process, is deferred at once.
+
+def test_a_5xx_gets_one_quick_retry_then_the_host_rests_for_minutes(make_transport, clock, paths):
+    opener = FakeOpener((503, {}, b"down"), (504, {}, b"timeout"))
+    t = make_transport(opener)
+    r = t.get(OA_SEARCH)
+    assert r.status == 504 and len(opener.requests) == 2
+    assert clock.slept == [pytest.approx(3.0)]                # a few seconds, not minutes
+    left, reason = t.cooloff(OPENALEX_HOST)
+    assert reason == "server error" and left == pytest.approx(300.0)
+    assert [ln["attempt"] for ln in read_jsonl(paths.outbound_log)] == [1, 2]
+
+
+def test_a_5xx_that_clears_on_the_quick_retry_rests_nothing(make_transport, clock):
+    opener = FakeOpener((502, {}, b"bad gateway"), ok())
+    t = make_transport(opener)
+    assert t.get(OA_SEARCH).status == 200 and clock.slept == [pytest.approx(3.0)]
+    assert t.cooloff(OPENALEX_HOST) == (0.0, "")
+
+
+def test_a_5xx_with_a_short_retry_after_waits_that_long_once(make_transport, clock):
+    opener = FakeOpener((503, {"Retry-After": "4"}, b""), ok())
+    assert make_transport(opener).get(OA_SEARCH).status == 200
+    assert clock.slept == [pytest.approx(4.0)]
+
+
+@pytest.mark.parametrize("asked, rest", [("60", 300.0), ("1800", 1800.0), ("86400", 3600.0)])
+def test_a_5xx_with_a_long_retry_after_rests_the_host_without_waiting(make_transport, clock, asked, rest):
+    """Retry-After is honoured by not asking again before it, not by holding the command."""
+    opener = FakeOpener((503, {"Retry-After": asked}, b""), ok())
+    t = make_transport(opener)
+    r = t.get(OA_SEARCH)
+    assert r.status == 503 and len(opener.requests) == 1 and clock.slept == []
+    left, reason = t.cooloff(OPENALEX_HOST)
+    assert reason == "server error" and left == pytest.approx(rest)
+
+
+def test_a_plain_500_is_about_that_request_and_rests_nothing(make_transport, clock):
+    opener = FakeOpener((500, {}, b"oops"))
+    t = make_transport(opener)
+    assert t.get(OA_SEARCH).status == 500 and len(opener.requests) == 1 and clock.slept == []
+    assert t.cooloff(OPENALEX_HOST) == (0.0, "")
+
+
+def test_a_429_after_a_5xx_keeps_the_429_rules(make_transport, clock):
+    opener = FakeOpener((503, {}, b"down"), (429, {"Retry-After": "7"}, b""), ok())
+    assert make_transport(opener).get(OA_SEARCH).status == 200
+    assert clock.slept == [pytest.approx(3.0), pytest.approx(7.0)]
+
+
+def test_an_outage_seen_by_one_process_defers_the_others_at_once(paths):
+    """Two transports on one data folder, as two command runs: the second sends nothing and waits for
+    nothing while OpenAlex rests, and asks again once the rest is over."""
+    clock, sent = FakeClock(), []
+    first = HttpTransport(paths, clock=clock, sleep=clock.sleep,
+                          opener=_Stamping("first", clock, sent, (503, {}, b""), (503, {}, b"")))
+    start = clock.now
+    assert first.get(OA_SEARCH + "&q=1").status == 503
+    assert clock.now - start < 10                             # the whole search: seconds
+    second = HttpTransport(paths, clock=clock, sleep=clock.sleep, opener=_Stamping("second", clock, sent, ok()))
+    for n in range(5):                                        # later searches in the window
+        clock.now += 30
+        r = second.get(f"https://api.openalex.org/works?search=q{n}&per_page=5")
+        assert r.status == 0 and classify(r)[0] == "cooling_off" and "server error" in r.error
+    assert [who for who, _ in sent] == ["first", "first"] and clock.slept == [pytest.approx(3.0)]
+    clock.now = start + 3 + 300 + 1
+    assert second.get(OA_SEARCH + "&q=2").status == 200 and sent[-1][0] == "second"
+
+
+def test_a_request_waiting_for_its_slot_is_deferred_when_another_process_meets_an_outage(paths):
+    clock, sent, a, b, during = _two_processes(paths, [(503, {}, b""), (503, {}, b"")])
+    r = b.get(ARXIV + "&from=b")
+    assert [who for who, _ in sent] == ["a", "a"], "b sent nothing while arXiv rested"
+    assert during[0].status == 503 and a.cooloff("arxiv.org")[1] == "server error"
+    assert r.status == 0 and classify(r)[0] == "cooling_off"
 
 
 def test_a_network_failure_is_a_response_not_an_exception(make_transport, paths):

@@ -8,8 +8,10 @@ is the only code that opens a connection. It is anonymous by construction:
 * it refuses a URL that carries a credential, a `mailto` or a key parameter.
 
 It paces each host across processes through a locked state file (so five separate
-command runs in a row still keep arXiv to one request per 3.1 s), retries with
-backoff, honours Retry-After, caches answers on disk for a day, keeps the OpenAlex
+command runs in a row still keep arXiv to one request per 3.1 s), retries a 429 or a
+network failure with backoff, gives a 502, 503 or 504 one quick retry and then rests the
+host for minutes (so later requests are deferred at once), honours Retry-After, caches
+answers on disk for a day, keeps the OpenAlex
 daily budget, and writes one line per real request to the outbound log. A backoff,
 Retry-After or rest that one process records also holds back the requests other
 processes booked before it and are still waiting to send (the host's `epoch`).
@@ -106,8 +108,12 @@ DEFAULT_INTERVAL = 1.0
 _BUCKET = {"export.arxiv.org": "arxiv.org"}      # arXiv's API and site share one pace
 
 RETRY_STATUSES = (429, 502, 503, 504)
+SERVER_STATUSES = (502, 503, 504)                # a server in trouble: one quick retry, then the host rests
 MAX_ATTEMPTS = 3
-RETRY_AFTER_MAX = 60.0
+RETRY_AFTER_MAX = 60.0                           # the longest a 429's Retry-After is waited out in the command
+SERVER_RETRY_DELAY = 3.0                         # the one retry after a 502, 503 or 504 (or the host's pace)
+SERVER_WAIT_MAX = 5.0                            # a longer Retry-After on a 5xx rests the host instead
+REST_MAX = 3600.0
 TIMEOUT = 30.0
 MAX_BODY = 16_000_000
 CACHE_TTL = 24 * 3600.0                          # arXiv asks for at most one identical query a day
@@ -122,9 +128,11 @@ OPENALEX_FILTER_USD = 0.0001
 OPENALEX_FLOOR_USD = 0.005                       # leave this much for whoever else shares the IP
 UNLIMITED = 10 ** 9
 
-# How long a host is left alone after it refused, in seconds.
+# How long a host is left alone after it refused, in seconds. A server error rests the host for
+# minutes: during an outage every later request, from any process, is deferred at once instead of
+# each one waiting through its own retries (the dry run of 2026-12-14 lost two minutes a search).
 COOLOFF = {"rate_limited": 300.0, "blocked": 3600.0, "needs_auth_or_forbidden": 900.0,
-           "server_error": 120.0, "network_error": 60.0}
+           "server_error": 300.0, "network_error": 60.0}
 
 BLOCK_MARKERS = ("anubis", "access denied", "verifying your browser", "just a moment", "cf-chl", "captcha",
                  "are you a robot", "not a bot", "/challenge", "enable javascript", "proof-of-work")
@@ -622,11 +630,19 @@ class HttpTransport:
         return self._reserve(host)
 
     def _after(self, host: str, url: str, response: HttpResponse, attempt: int, last: bool) -> bool:
-        """Record what the answer means for later requests. Returns True when a retry is due."""
+        """Record what the answer means for later requests. Returns True when a retry is due.
+
+        A 429 or a network failure is retried with backoff (or after its Retry-After, up to 60 s),
+        3 attempts in all, and then the host rests. A 502, 503 or 504 gets one quick retry on the
+        first attempt only (SERVER_RETRY_DELAY, or a Retry-After of at most SERVER_WAIT_MAX); a
+        second one, or one whose Retry-After is longer, rests the host at once, for
+        COOLOFF["server_error"] or the Retry-After if longer, so nothing is sent before it.
+        """
         outcome, reason = classify(response)
         retryable = response.status in RETRY_STATUSES or outcome == "network_error"
         if outcome == "blocked":
             retryable = False
+        server = retryable and response.status in SERVER_STATUSES
         is_openalex = host == OPENALEX_HOST
         # One plain 500 is about that request; only a refusal or a failed retry rests the whole host.
         rests = outcome in COOLOFF and not (outcome == "server_error" and not retryable)
@@ -642,6 +658,8 @@ class HttpTransport:
             if is_openalex:
                 spent = self._count_openalex(state, url, response, now)
             asked = retry_after_seconds(response, now)
+            if server and (attempt > 1 or (asked is not None and asked > SERVER_WAIT_MAX)):
+                retryable = False        # the quick retry is spent, or the server asked for longer: rest
             held = True                  # every branch below holds the host back: bump its epoch
             if spent and outcome == "rate_limited":
                 # The day's budget is gone: retrying cannot help before the reset.
@@ -650,13 +668,16 @@ class HttpTransport:
                 h["cooloff_until"] = min(max(reset, now + 60.0), now + 24 * 3600.0)
                 h["cooloff_reason"] = "budget spent"
             elif retryable and not last:
-                delay = min(asked, RETRY_AFTER_MAX) if asked is not None else \
-                    min(RETRY_AFTER_MAX, max(2.0, interval) * (2 ** (attempt - 1)))
+                if server:
+                    delay = asked if asked is not None else max(SERVER_RETRY_DELAY, interval)
+                else:
+                    delay = min(asked, RETRY_AFTER_MAX) if asked is not None else \
+                        min(RETRY_AFTER_MAX, max(2.0, interval) * (2 ** (attempt - 1)))
                 h["next"] = max(float(h.get("next", 0.0)), now + delay)
             elif rests:
                 rest = COOLOFF[outcome]
-                if outcome == "rate_limited" and asked is not None:
-                    rest = min(max(rest, asked), 3600.0)
+                if outcome in ("rate_limited", "server_error") and asked is not None:
+                    rest = min(max(rest, asked), REST_MAX)
                 h["cooloff_until"] = now + rest
                 h["cooloff_reason"] = outcome.replace("_", " ")
             else:
