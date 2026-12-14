@@ -97,7 +97,7 @@ Under an embargo, stop searching here and go to Step 6 with the library hits.
 
 ## Step 4. Search the online sources
 
-**The search allowance** is the caller's (see "What the caller gives"): at most **6** `sources search` calls in quick mode and at most **20** in full mode, unless the caller scaled it down. It counts every `sources search` call, whatever sources it asks. Spread the calls over the parts, the most important first (the search focus before everything); the library searches in Step 3 cost nothing and have no limit.
+**The search allowance** is the caller's (see "What the caller gives"). Quick mode runs at most **6** `sources search` calls in all; full mode at most **20**, unless the caller scaled it down. It counts every `sources search` call, whatever sources it asks. Spread the calls over the parts, the most important first (the search focus before everything); the library searches in Step 3 cost nothing and have no limit.
 
 How the calls spend the day's OpenAlex budget, as `brutal-scholar sources budget` counts it:
 
@@ -111,7 +111,7 @@ Check the budget before the first `sources search` (it sends nothing):
 brutal-scholar sources budget --json
 ```
 
-`data.openalex.searches_left` is how many OpenAlex searches are left today (the `openalex` row of `data.sources` shows it as `daily_searches_left`; null there means no budget is kept). Leave 10 of them for other work, such as the integrity scan: when `searches_left` minus 10 is below the allowance, only that many of the calls may ask OpenAlex, and the rest go without it (`--source arxiv --source crossref --source core`). Write under "Limits of this search" the allowance, how many `sources search` calls you sent and how many asked OpenAlex, `searches_left` before and after, and any calls that went without OpenAlex. The `brutal-scholar:idea-pipeline` skill, "Budget the source searches", explains every field the command returns.
+`data.openalex.searches_left` is how many OpenAlex searches are left today (the `openalex` row of `data.sources` shows it as `daily_searches_left`; null there means no budget is kept). Leave 10 of them for other work, such as the integrity scan: when `searches_left` minus 10 is below the allowance, scale the allowance down to `searches_left` minus 10, or let only that many of the calls ask OpenAlex and send the rest without it (`--source arxiv --source crossref --source core`). Write under "Limits of this search" the allowance, how many `sources search` calls you sent and how many asked OpenAlex, `searches_left` before and after, and any calls that went without OpenAlex. The `brutal-scholar:idea-pipeline` skill, "Budget the source searches", explains every field the command returns.
 
 For each phrasing, within the allowance:
 
@@ -238,7 +238,7 @@ Note for technical-audit: these are set aside here. Whether one makes the draft 
 - <Deferred sources, and what that may hide.>
 - <Parts or claims not searched, and readings not taken.>
 - <Embargo: online sources not searched, if so.>
-- <The search allowance, the `sources search` calls sent and how many asked OpenAlex, `searches_left` before and after, and any scaling down.>
+- <The search allowance, the OpenAlex searches left (`searches_left`) when the search began and after it, the `sources search` calls sent and how many asked OpenAlex, and any scaling down.>
 - <The search focus, if the caller gave one: each item, and whether this search answered it.>
 ```
 
