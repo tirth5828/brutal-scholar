@@ -257,3 +257,15 @@ def test_the_forge_and_the_review_name_a_paper_by_its_records_first_author():
         text = _skill(name)
         assert "by the first author its record lists" in text, name
         assert "never a later author" in text, name
+
+
+def test_prior_work_search_does_not_count_hops_against_the_allowance():
+    pws = _skill("prior-work-search")
+    step6 = _section(pws, "## Step 6.")
+    assert "Citation hops are not `sources search` calls: they do not count against the allowance" in step6
+    limits = _between(pws, "## Limits of this search", "Keep the parts' wording short")
+    assert "citation hops are listed under \"Searches run\" but not counted" in limits
+    for m in re.finditer(r"against the allowance", pws):
+        before = pws[max(0, m.start() - 60):m.start()]
+        assert re.search(r"not count(ed)?\s*$|one call\s*$|`sources search` calls sent\s*$", before), before
+    assert "`refs`, `cites`, `get` and `fetch` calls are not counted against the allowance" in _budget()

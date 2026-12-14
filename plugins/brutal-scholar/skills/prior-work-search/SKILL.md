@@ -152,6 +152,8 @@ brutal-scholar sources cites <id> -k 25 --purpose <tag> --json
 
 Go one more hop only from a new candidate that is closer than every candidate before it. Stop after two hops. Note each hop in "Searches run" (where `refs of <id>` or `cites of <id>`, the count, any deferral).
 
+Citation hops are not `sources search` calls: they do not count against the allowance, as the `brutal-scholar:idea-pipeline` skill ("Budget the source searches") says. Each still spends 0.1 of an OpenAlex search from `searches_left`. Quick mode's limit of two hops is a limit of its own, apart from the allowance.
+
 ## Step 7. Read the closest papers
 
 Take the top candidates: about 15 in full mode, 5 in quick mode, the very close ones first. Every paper read is marked with one of three levels, and the output uses only these words:
@@ -239,7 +241,7 @@ Note for technical-audit: these are set aside here. Whether one makes the draft 
 - <Deferred sources, and what that may hide.>
 - <Parts or claims not searched, and readings not taken.>
 - <Embargo: online sources not searched, if so.>
-- <The search allowance, the OpenAlex searches left (`searches_left`) when the search began and after it, the `sources search` calls sent and how many asked OpenAlex, and any scaling down.>
+- <The search allowance, the OpenAlex searches left (`searches_left`) when the search began and after it, the `sources search` calls sent against the allowance and how many asked OpenAlex, and any scaling down. The citation hops are listed under "Searches run" but not counted here.>
 - <The search focus, if the caller gave one: each item, and whether this search answered it.>
 ```
 
