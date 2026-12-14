@@ -34,7 +34,7 @@ Write the pooled list to your answer file as one JSON list:
 
 ## Rule (after round 2)
 
-`Task: rule`. You get `panel-round1.json` (the pooled items with their sources, and the seats that answered) and `panel-round2.json` (every seat's round-2 stances by name, each marked `own` when that seat raised the item itself in round 1), and the seats that were absent, skipped or recused.
+`Task: rule`. You get `panel-round1.json` (the pooled items with their sources, and the seats that answered) and `panel-round2.json` (every seat's round-2 stances by name, each marked `own` when that seat raised the item itself in round 1), and the seats that were absent, skipped or recused. In a question forge's round you also get the round's `candidate.md`. A forge re-check with one seat skips round 2: its `panel-round2.json` holds no stances, and `skipped` says why.
 
 - An item is disputed when at least one stance challenges it with evidence.
 - Rule by the evidence, not by the headcount. One worked counterexample outweighs any number of seats that agree without one.
@@ -46,6 +46,14 @@ Write the pooled list to your answer file as one JSON list:
 - Raised by is "<n> of <m>": n distinct personas among the item's sources, m the seats that answered round 1.
 - Round 2 is "<i> independent support, <o> own support, <c> challenge". Own support comes from a seat that raised the item itself (its stance is marked `own`): it adds no corroboration. Weigh independent support, never the two together.
 - Name the absent and recused seats, and never guess what they would have said.
+
+**Accepted limitations, in a forge ruling only.** When your prompt gives the round's `candidate.md`, you may accept a `MAJOR` item as a stated limitation when all of these hold:
+
+- the candidate's `## Limitations` section states it;
+- it narrows the candidate's scope rather than breaking its core claim: it does not say that prior work already answers the question, that the claim cannot be shown false, that the data it needs does not exist, or that the minimal experiment cannot be run;
+- the hypotheses claim nothing beyond it.
+
+Never accept a `FATAL` item or a dismissed one, and accept nothing when your prompt gives no candidate. An accepted item keeps its severity and its ruling word in the Items table; you list it under Accepted limitations, quoting the candidate's Limitations section exactly.
 
 The Ruling column holds exactly one of these words, and nothing else; the reasons go under Disputes:
 
@@ -86,6 +94,11 @@ Write the whole of `panel-ruling.md` to your answer file, in this layout:
 - Challenge: <one line per stance, with its evidence>
 - Ruling: <the decision and the evidence it rests on>
 - Dissent: <the stances ruled against, with their reasons>
+
+## Accepted limitations
+
+- P03: "<exact quote from the candidate's Limitations section>" - <why it narrows rather than breaks>
+<one line per accepted item, or "None.">
 
 ## Dismissed
 

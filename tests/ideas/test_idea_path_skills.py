@@ -158,7 +158,10 @@ def test_the_forge_names_each_revision_file_and_its_reviser():
 def test_the_forge_keeps_its_stopping_rule_top_three_five_rounds_and_seats():
     forge = _skill("question-forge")
     step2 = _section(forge, "## Step 2.")
-    assert "no FATAL or MAJOR issue" in step2 and "names the closest work and how the candidate differs" in step2
+    # The finish line of 2026-12-13: nothing open, a MAJOR issue may be accepted as a stated limitation (ADR 0009).
+    assert "leaves nothing open (no FATAL issue; every MAJOR issue answered, or accepted as a stated limitation" in step2
+    assert "names the closest work and how the candidate differs" in step2
+    assert "no FATAL or MAJOR issue" not in step2          # the old line, which no candidate reached in 5 rounds
     assert "run up to 5 rounds" in step2 and "Take the first three candidates" in forge
     for seat in ("`reviewer-2`", "`historian`", "`mathematician`", "`empiricist`", "`area-chair`"):
         assert seat in step2, seat
@@ -227,9 +230,22 @@ def test_the_pipeline_records_each_stages_subagent_calls():
     assert "retries and failed answers included" in record and "paused" in record
 
 
-def test_the_forge_run_alone_records_its_own_calls():
-    step5 = _section(_skill("question-forge"), "## Step 5.")
-    assert "brutal-scholar idea calls <id> forge <count> --model <model> --json" in step5
+def test_the_forge_records_its_own_calls_after_every_round_and_the_pipeline_does_not_again():
+    """The command moved from Step 5 (the forge run alone) into every round, so the subagent cap sees the calls."""
+    forge = _skill("question-forge")
+    cap = _between(forge, "### Watch the subagent cap", "### The forge's searches")
+    record = _between(cap, "**Record after every round.**", "**Check before every round.**")
+    assert "brutal-scholar idea calls <id> forge <count> --model <model> --json" in record
+    assert "once per model, whether the pipeline or the user runs the forge, so the cap sees them" in record
+    assert "the pipeline does not record the forge's calls again" in record
+    assert "Then record the round's subagent calls" in _section(forge, "## Step 2.")
+    step5 = _section(forge, "## Step 5.")
+    assert "never record them again here" in step5 and "idea calls" not in step5
+    pipeline = _section(_skill("idea-pipeline"), "## Step 2.")
+    record = pipeline[pipeline.index("3. Record the subagent calls"):pipeline.index("4. Checkpoint the stage")]
+    assert "The forge records its own calls as it goes" in record
+    assert "do not record them again for the forge" in record
+    assert "Record its subagent calls (step 3 above; the forge has recorded its own)" in _budget()
 
 
 def test_the_brief_reports_the_runs_subagent_calls_in_its_limits():
@@ -324,3 +340,118 @@ def test_the_skills_read_a_resting_source_the_way_the_command_reports_it():
         text = _section(_skill(name), where)
         assert "`source resting (server error, 240 s left)`" in text, name
         assert "never spend a call retrying it alone before then" in text, name
+
+
+# -- 9. the forge's cost, decided 2026-12-13 (ADR 0009): re-check rounds, accepted limitations, a per-run cap -----
+# The dry run's forge made 150 of the run's 212 subagent calls (plus 8 retries), and no candidate became
+# defensible in 5 rounds. Later rounds now re-check with fewer seats, a MAJOR issue may be accepted as a stated
+# limitation, and the forge stops before a round that would take the run past its subagent cap.
+def _forge_part(start, end=None):
+    return _between(_skill("question-forge"), start, end)
+
+
+def test_the_forge_runs_breadth_first_and_resumes_that_way():
+    step2 = _section(_skill("question-forge"), "## Step 2.")
+    assert "Forge **breadth-first**: round 1 of each candidate in tournament order, then round 2 of each candidate " \
+           "still open, and so on" in step2
+    assert "Round R+1 of this candidate comes in its turn, after round R of the candidates behind it" in step2
+    resume = _forge_part("### Resume a stopped run", "## Step 3.")
+    assert "breadth-first" in resume and "candidates in tournament order" in resume
+    assert "candidate by candidate" not in resume
+    assert "Take the first three candidates" in _skill("question-forge")      # still three, still 5 rounds
+    assert "Each candidate can run up to 5 rounds" in step2
+
+
+def test_the_forge_checks_the_cap_before_every_round_with_the_rounds_cost():
+    cap = _forge_part("### Watch the subagent cap", "### The forge's searches")
+    check = _between(cap, "**Check before every round.**", "**Stop at the cap.**")
+    assert "Before each candidate's round, read `data.calls_cap.left` from `brutal-scholar idea show <id> --json`" \
+        in check
+    assert "round 1, 2n + 2 plus one per seat that holds both attack and test" in check
+    assert "(10 for the four built-in seats)" in check and "a re-check, 2k + 2 for k seats, or 3 for one seat" in check
+    assert "the tournament's cost is fixed, and it runs whole" in cap
+    assert "watches it, because its cost depends on how the rounds go" in cap
+
+
+def test_the_forge_stops_at_the_cap_with_a_result_and_says_so():
+    cap = _forge_part("### Watch the subagent cap", "### The forge's searches")
+    stop = _between(cap, "**Stop at the cap.**", "**Only the retries")
+    assert "If `left` is below the cost, stop forging" in stop
+    assert 'Every candidate still open is "not finished: subagent cap"' in stop
+    assert '"Stopped at the subagent cap (<used> of <limit>) before round <R> of <cN>"' in stop
+    assert "as things stand now (Step 3)" in stop and "The stage is still done" in stop
+    assert "a result, not a failure, so checkpoint it" in stop
+    assert "**Only the retries of the last round can carry the run past the cap.**" in cap
+    template = _forge_part("# Forge: <id>", "## Hypotheses")
+    assert "Stopped at the subagent cap (<used> of <limit>) before round <R> of <cN>." in template
+    candidates = _forge_part("## Candidates\n### <cN>", "## Transcript")
+    assert "not finished: subagent cap, after <R> rounds" in candidates
+    assert "a stop at the subagent cap are results, not failures" in _section(_skill("question-forge"), "## Step 5.")
+
+
+def test_the_cap_the_skills_name_is_the_configs_and_what_idea_show_returns(cli, new_idea):
+    from brutal_scholar.config import IDEA_RUN_SUBAGENT_CAP, Config
+    assert Config().idea_run_subagent_cap == IDEA_RUN_SUBAGENT_CAP == 120
+    for name in ("question-forge", "idea-pipeline", "idea-runner"):
+        assert "`idea_run_subagent_cap`" in _skill(name) and "120 by default" in _skill(name), name
+    pipeline = _between(_skill("idea-pipeline"), "### The run's subagent cap", "## Step 3.")
+    assert "brutal-scholar config set idea_run_subagent_cap <number>" in pipeline
+    assert "The tournament runs whole: its cost is fixed" in pipeline
+    shown = cli("idea", "show", new_idea())[1]["data"]
+    assert set(shown["calls_cap"]) == {"limit", "used", "left"}
+    assert set(re.findall(r"`(limit|used|left)`", pipeline)) == {"limit", "used", "left"}
+
+
+def test_later_rounds_re_check_with_the_open_issues_sources_and_reviewer_2():
+    recheck = _forge_part("### Re-check rounds", "### The final check")
+    assert "Every persona named in the `sources` (in round R-1's `panel-round1.json`) of an issue open after round " \
+           "R-1's ruling, which is the check's `data.reseat`, plus `reviewer-2` always" in recheck
+    assert "`forge/<cN>-r<R>/panel/recheck/<name>-open.json`" in recheck
+    assert "its `severity` as the ruling left it" in recheck and "`reviewer-2` gets `[]`" in recheck
+    assert "round R-1's `revision.md` and `panel-ruling.md`" in recheck
+    assert "the task `ideas recheck`" in recheck and "An issue it leaves out counts as answered" in recheck
+    assert "round 2 among the re-seated seats only when there are at least two of them" in recheck
+    assert "2k + 2 for k seats, 3 for one seat" in recheck
+    attack = _forge_part("1. **Attack.**", "2. **Testability.**")
+    assert attack.startswith("1. **Attack.** Round 1: seat `reviewer-2`")
+    assert "Rounds 2 to 5: the re-check takes the place of steps 1 and 2" in attack
+    final = _forge_part("### The final check", "### Watch the subagent cap")
+    assert "re-check seats `reviewer-2` and `historian`" in final
+
+
+def test_a_round_reads_what_is_open_from_the_rulings_check():
+    rule = _forge_part("3. **Rule.**", "4. **Stop or go on.**")
+    assert "brutal-scholar persona check <round folder>/panel-ruling.md --task rule --pooled <round folder>/" \
+           "panel-round1.json --stances <round folder>/panel-round2.json --candidate <round folder>/candidate.md " \
+           "--json" in rule
+    assert "An issue is **open** when the ruling leaves it at FATAL, or at MAJOR without accepting it as a stated " \
+           "limitation" in rule
+    for key in ("`data.open`", "`data.accepted`", "`data.reseat`"):
+        assert key in rule, key
+    assert "every pooled FATAL and MAJOR issue is open" in rule
+
+
+def test_the_revision_may_state_a_major_issue_as_a_limitation_and_forge_md_lists_them():
+    revise = _forge_part("5. **Revise.**", "6. **Search the revision.**")
+    assert "A MAJOR issue may instead be answered by stating it: add a `## Limitations` section to the candidate, " \
+           "or extend the one it has, one limitation per line" in revise
+    assert "narrows the candidate's scope and keeps its core claim" in revise
+    assert "make the hypotheses claim nothing beyond it" in revise and "never a FATAL issue" in revise
+    assert "Never answer an issue by hiding it" in revise
+    template = _forge_part("# Forge: <id>", "## Assumptions\n- <every")
+    headings = re.findall(r"(?m)^## (.+)$", template)
+    assert headings.index("Minimal experiment") < headings.index("Limitations") < headings.index("Risks")
+    limits = _between(template, "## Limitations", "## Risks")
+    assert "accepted in round <R> (<ID>)" in limits and '"None."' in limits
+    description = _skill("question-forge").split("\n---\n", 1)[0]
+    assert "breadth-first" in description and "subagent cap" in description
+    assert "accepted by the area chair as a stated limitation" in description
+    assert "re-check" in description and "limitations" in description
+
+
+def test_the_brief_says_when_the_forge_stopped_at_the_cap():
+    brief, template = _brief_template()
+    limits = _between(template, "## Limits of this run", "## Files")
+    assert "[; the forge stopped at the subagent cap (<used> of <limit>)]" in limits
+    rule = _between(brief, "**Stopped at the cap.**", "\n\n")
+    assert "`forge.md`" in rule and "the calls used and the limit" in rule

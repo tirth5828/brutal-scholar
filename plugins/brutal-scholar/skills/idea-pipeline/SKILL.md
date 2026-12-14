@@ -90,7 +90,7 @@ Repeat until the idea is done or the run must stop:
    brutal-scholar idea calls <id> <stage> <count> --model <model> --json
    ```
 
-   Count every subagent dispatched for this stage in this session, by you or by a subagent you started, retries and failed answers included. The model is the one the subagent ran on: the seat's `model` as `brutal-scholar persona panel` lists it, or the `model` in the agent's file; for `inherit` or a general-purpose subagent without one, your own model's short name (`opus`, `sonnet`, `haiku`). Record the calls whether the stage finished, paused or failed, before you checkpoint or stop, so a resumed stage adds to its tally. A stage that started no subagent records nothing. The tally goes into the idea's `idea.md`; `brutal-scholar idea show <id> --json` gives it per stage and model (`data.calls`) and for the whole run (`data.calls_total`), and the brief reports the total. A tournament or forge that ran (it is in `data.stages`) with no count in `data.calls_total.by_stage` ran before its calls were recorded: the brief lists it as "not recorded for: <stage>", never as 0 (`brutal-scholar:idea-brief`, "Calls not recorded"). Never record a guessed count to fill that gap.
+   Count every subagent dispatched for this stage in this session, by you or by a subagent you started, retries and failed answers included. The model is the one the subagent ran on: the seat's `model` as `brutal-scholar persona panel` lists it, or the `model` in the agent's file; for `inherit` or a general-purpose subagent without one, your own model's short name (`opus`, `sonnet`, `haiku`). Record the calls whether the stage finished, paused or failed, before you checkpoint or stop, so a resumed stage adds to its tally. A stage that started no subagent records nothing. The forge records its own calls as it goes, after every round, so the run's subagent cap sees them ("The run's subagent cap" below): do not record them again for the forge. The tally goes into the idea's `idea.md`; `brutal-scholar idea show <id> --json` gives it per stage and model (`data.calls`) and for the whole run (`data.calls_total`), and the brief reports the total. A tournament or forge that ran (it is in `data.stages`) with no count in `data.calls_total.by_stage` ran before its calls were recorded: the brief lists it as "not recorded for: <stage>", never as 0 (`brutal-scholar:idea-brief`, "Calls not recorded"). Never record a guessed count to fill that gap.
 4. Checkpoint the stage:
 
    ```
@@ -146,7 +146,7 @@ It sends nothing. How the command counts:
 
 **The forge and lit-review** check the budget themselves, the forge before each search it sends (`brutal-scholar:question-forge`, "The forge's searches") and lit-review before it starts (`brutal-scholar:lit-review`, Step 0). Each keeps its gate, the number of OpenAlex searches that must be left, in that one place; never check another number for them here. A stage that pauses for the budget says so and writes no stage file. Then:
 
-1. Record its subagent calls (step 3 above). Do not checkpoint it and do not run it again.
+1. Record its subagent calls (step 3 above; the forge has recorded its own). Do not checkpoint it and do not run it again.
 2. Note it: `brutal-scholar idea set <id> --note "<stage> paused: <N> OpenAlex searches left, gate <G>" --json`.
 3. Print `idea run paused: <id>`. The next run, after the daily reset, resumes the stage.
 
@@ -154,6 +154,10 @@ It sends nothing. How the command counts:
 
 - A stage that would run short of source searches pauses (above) rather than run thin, except prior-work, which runs on its scaled-down allowance and says so.
 - If the session reaches its usage limit mid-stage, nothing needs saving: the checkpoint of the last finished stage is already written. The subagent calls of the stopped stage are not recorded; say so in the next run's note if you know how many there were.
+
+### The run's subagent cap
+
+One idea's run may make at most `idea_run_subagent_cap` subagent calls, all stages together: 120 by default, a backstop above a typical full run's 90 to 110 (the tournament about 35 of them). `brutal-scholar idea show <id> --json` gives `data.calls_cap`: its `limit`, `used` (the calls recorded so far, as `data.calls_total.calls`) and `left`. The tournament runs whole: its cost is fixed. The forge checks `left` before each of its rounds and stops forging before a round that would not fit (`brutal-scholar:question-forge`, "Watch the subagent cap"); that stop is a result, and the forge is checkpointed as usual. Change the cap with `brutal-scholar config set idea_run_subagent_cap <number>`.
 
 ## Step 3. Notify and continue
 

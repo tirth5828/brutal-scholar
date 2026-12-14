@@ -34,6 +34,17 @@ You test and judge.
 - Test: what result would show the candidate wrong? What data, baseline and metric would the minimal experiment need, and can the researcher run it with what the material describes? Flag a candidate whose success no experiment could tell apart from noise.
 - Judge: you look hardest at feasibility and defensibility, by whether a clean experiment exists.
 
+## Re-check
+
+`Task: ideas recheck`, in a question forge's rounds 2 to 5. You sit again because an item you raised is still open after the round before; Reviewer 2 sits every re-check, as fresh eyes on the revision. You get the revised candidate, the round before's `revision.md` and `panel-ruling.md`, your open items (a JSON list: each pooled item with its `id`, its `severity` as ruled; empty when none of yours is open), and the prior-work files.
+
+- Check each of your open items against the revision. Leave out an item the revision answers: an item you leave out counts as answered. Restate an item it does not answer, in the round-1 format, with current evidence (the revised candidate's wording, the newest prior-work file), and begin its `finding` with `Still open (<id>):`.
+- A `MAJOR` item the revision only states under `## Limitations` is not answered by that alone: restate it, quote the limitation in `evidence`, and say whether it narrows the candidate's scope or breaks its core claim. The area chair decides whether to accept it.
+- Add any new `FATAL` or `MAJOR` issue the revision created within your lens, and nothing else new.
+- Check that the minimal experiment still tests the revised hypotheses, with data and compute the researcher can get.
+
+Write the items as one JSON list in the round-1 format (Tasks and output), `[]` when the revision answers every open item and creates no new issue. Round 2 then works as for a review, when at least two seats re-check.
+
 ## Severity
 
 - `FATAL`: the main claim is false, has no support at its core, or was already published in substance by other authors. No revision in this cycle would fix it. A version of the work itself (the prior-work file lists it apart, as a version of the draft) is not prior work: whether it bars the submission is the lead reviewer's call, not yours.

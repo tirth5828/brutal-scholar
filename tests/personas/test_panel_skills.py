@@ -156,3 +156,107 @@ def test_technical_audit_reads_the_panel_record_of_the_new_interface():
 @pytest.mark.parametrize("name", ["persona-panel", "idea-tournament", "persona-forge", "technical-audit"])
 def test_the_panel_skills_stay_short(name):
     assert len((SKILLS / name / "SKILL.md").read_text(encoding="utf-8").splitlines()) < 500
+
+
+# -- the forge's cost, decided 2026-12-13 (ADR 0009): re-check rounds and accepted limitations -------------------
+
+CRITIQUE_SEATS = ("reviewer-2", "historian", "mathematician", "empiricist")
+
+
+def agent_body(name):
+    return (AGENTS / f"{name}.md").read_text(encoding="utf-8")[4:].split("\n---\n", 1)[1]
+
+
+def test_a_re_check_seats_the_open_items_sources_and_reviewer_2_and_costs_less():
+    recheck = section(PANEL, "### Re-check", "## Mode propose")
+    assert "each persona among the sources of an item open after the round before, which is that ruling's " \
+           "`data.reseat`, and `reviewer-2` always" in recheck
+    assert "`<folder>/panel/recheck/<name>-open.json` (`[]` when it has none)" in recheck
+    assert "the revised candidate, the round before's `revision.md` and `panel-ruling.md`, and the prior-work files" \
+        in recheck
+    assert "--skip <name>=<why>` for every other voting seat" in recheck
+    assert "Dispatch each named seat once, whatever its roles, with `Task: ideas recheck`" in recheck
+    assert "`--task ideas-recheck`" in recheck and "an open item it leaves out counts as answered" in recheck
+    assert "any new `FATAL` or `MAJOR` item the revision created within its lens" in recheck
+    assert "Run it among the seats that answered the re-check, when at least two did" in recheck
+    assert '"stances": {}` and `"skipped": "round 2 needs two seats"`' in recheck
+    assert '"0 independent support, 0 own support, 0 challenge"' in recheck
+    assert "First tries: 2k + 2 for k seats, at least two; 3 for one seat" in recheck
+    who = section(PANEL, "Who works in each mode:", "If a mode needs a role")
+    assert "| `critique`, re-check | the seats the caller names (a forge's rounds 2 to 5) | `ideas recheck`" in who
+    step3 = section(PANEL, "## Step 3.", "## Mode audit")
+    assert "`ideas-recheck`" in step3 and "`--candidate <the round's candidate.md>`" in step3
+
+
+def test_the_costs_keep_the_dry_run_fact_and_add_what_the_re_check_costs():
+    cost = section(PANEL, "## Models and cost", "## Step 1.")
+    assert "| `critique`, re-check | 2k + 2 for k re-seated seats (one call each, whatever its roles); 3 for one " \
+           "seat, which skips round 2 | one per call |" in cost
+    assert "The dry run of 2026-12-13 made 150 such calls over 15 rounds, plus 8 retries" in cost
+    assert "A re-check costs 3 with Reviewer 2 alone, 6 with one more seat and 8 with two more" in cost
+    assert "3 x (10 + 4 x 6) = 102 first tries instead of 150" in cost
+    assert 3 * (10 + 4 * (2 * 2 + 2)) == 102 and 2 * 1 + 2 + 2 * 2 == 8 and 3 * 5 == 15     # the arithmetic holds
+    assert "never a round past the run's subagent cap" in cost
+
+
+def test_only_a_forge_ruling_accepts_a_major_item_as_a_stated_limitation():
+    ruling = section(PANEL, "### Ruling", "### Re-check")
+    accepted = section(ruling, "**Accepted limitations, in a forge ruling only.**", "If the chair fails twice")
+    for condition in ("the candidate's `## Limitations` section states it",
+                      "it narrows the candidate's scope rather than breaking its core claim (it does not say that prior "
+                      "work already answers the question, that the claim cannot be shown false, that the data it needs "
+                      "does not exist, or that the minimal experiment cannot be run)",
+                      "the hypotheses claim nothing beyond it", "Never a `FATAL` item, never a dismissed one",
+                      "keeps its severity and its ruling word in the Items table",
+                      "a section `## Accepted limitations`, after Disputes",
+                      '`- P03: "<exact quote from the candidate\'s Limitations section>" - <why it narrows rather than '
+                      'breaks>`, or `None.`',
+                      "only a forge ruling may accept limitations"):
+        assert condition in accepted, condition
+    for key in ("`data.open`", "`data.accepted`", "`data.reseat`"):
+        assert key in ruling, key
+    assert "in a forge round, add `--candidate <the round's candidate.md>`" in ruling
+
+
+def test_the_chair_accepts_limitations_by_the_same_conditions_and_lists_them_after_disputes():
+    chair = agent_body("area-chair")
+    rule = section(chair, "## Rule", "## Split pairs")
+    accepted = section(rule, "**Accepted limitations, in a forge ruling only.**", "Write the whole of")
+    for condition in ("the candidate's `## Limitations` section states it;",
+                      "it narrows the candidate's scope rather than breaking its core claim: it does not say that prior "
+                      "work already answers the question, that the claim cannot be shown false, that the data it needs "
+                      "does not exist, or that the minimal experiment cannot be run;",
+                      "the hypotheses claim nothing beyond it.",
+                      "Never accept a `FATAL` item or a dismissed one, and accept nothing when your prompt gives no "
+                      "candidate", "keeps its severity and its ruling word in the Items table"):
+        assert condition in accepted, condition
+    layout = rule[rule.index("```markdown"):]
+    headings = re.findall(r"(?m)^## (.+)$", layout)
+    assert headings[headings.index("Disputes") + 1] == "Accepted limitations"
+    assert headings.index("Accepted limitations") < headings.index("Dismissed")
+    assert '- P03: "<exact quote from the candidate\'s Limitations section>" - <why it narrows rather than breaks>' \
+        in layout
+    assert "skips round 2: its `panel-round2.json` holds no stances, and `skipped` says why" in rule
+
+
+@pytest.mark.parametrize("name", CRITIQUE_SEATS)
+def test_each_critique_seat_knows_the_re_check(name):
+    text = agent_body(name)
+    recheck = section(text, "## Re-check", "## Severity")
+    assert "`Task: ideas recheck`, in a question forge's rounds 2 to 5" in recheck
+    assert "the round before's `revision.md` and `panel-ruling.md`, your open items" in recheck
+    assert "an item you leave out counts as answered" in recheck
+    assert "begin its `finding` with `Still open (<id>):`" in recheck
+    assert "Add any new `FATAL` or `MAJOR` issue the revision created within your lens, and nothing else new" in recheck
+    assert "under `## Limitations` is not answered by that alone" in recheck
+    assert "The area chair decides whether to accept it" in recheck
+    assert "when at least two seats re-check" in recheck
+    assert text.index("## On the idea panel") < text.index("## Re-check") < text.index("## Severity")
+    if name == "reviewer-2":
+        assert "You sit every re-check, as fresh eyes on the revision" in recheck
+
+
+def test_seats_outside_the_critique_panel_have_no_re_check():
+    for path in AGENTS.glob("*.md"):
+        if path.stem not in CRITIQUE_SEATS:
+            assert "## Re-check" not in path.read_text(encoding="utf-8"), path.stem

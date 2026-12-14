@@ -1,6 +1,6 @@
 ---
 name: persona-panel
-description: Runs a brutal-scholar persona panel, the shared protocol behind the reviewer and the idea path. Seats the personas (mathematician, empiricist, illusionist, mad scientist, cross-pollinator, historian, practitioner, Reviewer 2 and the non-voting area chair), dispatches each as its own blind subagent that writes its answer to a file, checks every answer file with the command, then runs an evidence-only cross-examination and an area-chair ruling that keeps dissent; on the idea panel it also collects proposed candidates and judges candidates pairwise in a Swiss tournament with Elo. Called by brutal-scholar:technical-audit, brutal-scholar:idea-tournament and brutal-scholar:question-forge with a folder and the files the panel may read; use it directly when the user asks for a persona panel on a draft or on idea candidates.
+description: Runs a brutal-scholar persona panel, the shared protocol behind the reviewer and the idea path. Seats the personas (mathematician, empiricist, illusionist, mad scientist, cross-pollinator, historian, practitioner, Reviewer 2 and the non-voting area chair), dispatches each as its own blind subagent that writes its answer to a file, checks every answer file with the command, then runs an evidence-only cross-examination and an area-chair ruling that keeps dissent (in a question forge, a ruling that may accept a major issue as a stated limitation, and later rounds that re-check a revision with the seats whose issues are still open); on the idea panel it also collects proposed candidates and judges candidates pairwise in a Swiss tournament with Elo. Called by brutal-scholar:technical-audit, brutal-scholar:idea-tournament and brutal-scholar:question-forge with a folder and the files the panel may read; use it directly when the user asks for a persona panel on a draft or on idea candidates.
 ---
 
 # Run a persona panel
@@ -56,10 +56,18 @@ Each dispatch is one subagent call. For n working seats:
 |---|---|---|
 | `audit` | 2n + 2: n in round 1, the chair's pool, n in round 2, the chair's ruling | one per call: 2n + 2 |
 | `critique` | 2n + 2, plus one per seat that holds both attack and test (each task is its own call) | one per call |
+| `critique`, re-check | 2k + 2 for k re-seated seats (one call each, whatever its roles); 3 for one seat, which skips round 2 | one per call |
 | `propose` | n | n |
 | `judge` | per round, one per judge with a pair to judge, plus one for the chair when a pair splits; one explain at the end | one per call |
 
-For example, a 7-seat review panel costs 16 calls and at most 32; a forge round of 4 seats costs 10 and at most 20 (the dry run of 2026-12-13 made 150 such calls over 15 rounds, plus 8 retries); a tournament of 7 judges over 4 rounds costs 28 judge calls, the splits, and one explain. Count every call as you go, into `calls` in the panel files, so the caller can report it. A caller on the idea path records them in the idea's `idea.md`, one line per model: `brutal-scholar idea calls <id> <stage> <n> --model <model> --json`.
+For example:
+
+- a 7-seat review panel costs 16 calls and at most 32;
+- a forge round of 4 seats costs 10 and at most 20. The dry run of 2026-12-13 made 150 such calls over 15 rounds, plus 8 retries: every round of its 3 candidates seated the whole panel;
+- under the re-check rules, only a forge's round 1 seats the whole panel. A re-check costs 3 with Reviewer 2 alone, 6 with one more seat and 8 with two more, so three candidates over five rounds with two seats in every re-check cost 3 x (10 + 4 x 6) = 102 first tries instead of 150; fewer when a candidate finishes early, and never a round past the run's subagent cap (`brutal-scholar:question-forge`, "Watch the subagent cap");
+- a tournament of 7 judges over 4 rounds costs 28 judge calls, the splits, and one explain.
+
+Count every call as you go, into `calls` in the panel files, so the caller can report it. A caller on the idea path records them in the idea's `idea.md`, one line per model: `brutal-scholar idea calls <id> <stage> <n> --model <model> --json`.
 
 ## Step 1. Seat the panel
 
@@ -77,6 +85,7 @@ Who works in each mode:
 |---|---|---|
 | `audit` | every voting seat | `review round 1`, then `review round 2` |
 | `critique` | seats with the role `attack` or `test` | `ideas attack` or `ideas test` (both, as two calls, for a seat with both), then `review round 2` |
+| `critique`, re-check | the seats the caller names (a forge's rounds 2 to 5) | `ideas recheck`, one call per seat, then `review round 2` when at least two seats answered |
 | `propose` | seats with the role `propose` | `ideas propose` |
 | `judge` | every voting seat (all have the role `judge`), less the proposers on each pair | `ideas judge` |
 
@@ -84,7 +93,7 @@ If a mode needs a role that no seat holds (the cap or the recusals left none), t
 
 ## Step 2. Dispatch a seat
 
-Each seat is one call of the Agent tool, and writes its answer to a file you name: `<folder>/panel/<step>/<name>.json` (`<name>.md` for the chair's ruling and explanation), where the step is `round-1`, `pool`, `round-2`, `rule`, `propose`, `judge-<N>`, `split-<N>` or `explain`. A seat with both attack and test writes `<name>-attack.json` and `<name>-test.json`. Create the folder first. Keep every file the panel writes under these names (the `panel/` folder, `panel-*` and `round-*`): inside an idea's folder, `brutal-scholar idea set <id> --redo <stage> --json` sets aside the stage's working files by name (`panel`, `panel-*`, `round-*`, `seat-*`, `seats`, `forge/`, `prior-work/`), and a file named otherwise would be left behind.
+Each seat is one call of the Agent tool, and writes its answer to a file you name: `<folder>/panel/<step>/<name>.json` (`<name>.md` for the chair's ruling and explanation), where the step is `round-1`, `recheck`, `pool`, `round-2`, `rule`, `propose`, `judge-<N>`, `split-<N>` or `explain`. A seat with both attack and test writes `<name>-attack.json` and `<name>-test.json`; a re-check seat writes `<name>.json` beside its open items, `<name>-open.json`. Create the folder first. Keep every file the panel writes under these names (the `panel/` folder, `panel-*` and `round-*`): inside an idea's folder, `brutal-scholar idea set <id> --redo <stage> --json` sets aside the stage's working files by name (`panel`, `panel-*`, `round-*`, `seat-*`, `seats`, `forge/`, `prior-work/`), and a file named otherwise would be left behind.
 
 - **Built-in seat** (`agent` is set): `subagent_type` is the `agent` value, for example `brutal-scholar:historian`. Pass `model` only when the seat's `model` differs from its `agent_model`. A seat whose `model` is `inherit` while its `agent_model` is not runs like a custom seat.
 - **Custom seat** (`agent` is null): get its text with `brutal-scholar persona show <name> --json`. Dispatch `general-purpose` with the persona's `data.body` as the first part of the prompt, then the task. Pass `model` as the seat's `model`, except `inherit` (then leave `model` out).
@@ -95,12 +104,12 @@ Dispatch all the seats of one round in a single message, so they run in parallel
 The prompt, filled in:
 
 ```
-Task: <review round 1 | review round 2 | ideas propose | ideas attack | ideas test | ideas judge>
+Task: <review round 1 | review round 2 | ideas propose | ideas attack | ideas test | ideas recheck | ideas judge>
 Panel: <review or ideas>
 Files you may read:
 <one full path per line>
 Answer file: <full path>
-<the task's input: for round 2 the pooled list's file, for attack or test the candidate's file, for judge your pairs>
+<the task's input: for round 2 the pooled list's file, for attack or test the candidate's file, for a re-check the candidate's file and your open items' file, for judge your pairs>
 Write your answer to the answer file as one JSON list in the format your instructions give for this task, then end with the short message they give.
 ```
 
@@ -118,11 +127,11 @@ brutal-scholar persona check <answer file> --task review-round-1 --json
 
 | Task | Add |
 |---|---|
-| `review-round-1`, `ideas-attack`, `ideas-test`, `ideas-propose` | nothing |
+| `review-round-1`, `ideas-attack`, `ideas-test`, `ideas-recheck`, `ideas-propose` | nothing |
 | `review-round-2` | `--pooled <folder>/panel-round1.json --seat <name>`: the IDs, and each kept stance marked `own` |
 | `ideas-judge` | `--pairs <the seat's pairs, as c1:c2,c3:c4>` |
 | `pool` | `--items <folder>/panel/round-1-items.json` |
-| `rule` | `--pooled <folder>/panel-round1.json --stances <folder>/panel-round2.json` |
+| `rule` | `--pooled <folder>/panel-round1.json --stances <folder>/panel-round2.json`, and in a forge round `--candidate <the round's candidate.md>` |
 | `split` | `--pairs <the split pairs>` |
 
 It checks what the task needs: for items the six keys `location`, `claim`, `finding`, `severity`, `evidence` and `fix`, a severity of `FATAL`, `MAJOR`, `MINOR` or `UNCERTAIN`, and evidence that is not empty; for stances a pooled ID, `support` or `challenge`, and evidence; for proposals five fields and a short title; for judgments all five criteria on exactly the seat's pairs; for the pool, round 1 covered once each in the fixed order; for the ruling, one row per pooled item in the fixed form. An empty list is a valid answer.
@@ -190,9 +199,24 @@ Write `panel-round2.json`:
 
 ### Ruling
 
-Dispatch the area chair with `Task: rule`, the files `panel-round1.json` and `panel-round2.json`, and the seats that were absent, skipped or recused. Its answer file holds the whole of `panel-ruling.md`. Check it with `--task rule`: one Items row per pooled ID, Raised by "<n> of <m>", Round 2 as "<i> independent support, <o> own support, <c> challenge" (support marked `own` counted apart from independent support, never in it), the Ruling one of `stands`, `upheld`, `downgraded`, `upgraded` or `dismissed`, with at most ` (narrowed)` or ` (sub-point withdrawn)`, and a Severity cell that agrees with it. Then copy the file to `panel-ruling.md` in the folder, and add at its end a line `Calls: <seats> seats, <chair> chair, <retries> retries.`
+Dispatch the area chair with `Task: rule`, the files `panel-round1.json` and `panel-round2.json`, and the seats that were absent, skipped or recused; in a forge round, the round's `candidate.md` too. Its answer file holds the whole of `panel-ruling.md`. Check it with `--task rule` (in a forge round, add `--candidate <the round's candidate.md>`): one Items row per pooled ID, Raised by "<n> of <m>", Round 2 as "<i> independent support, <o> own support, <c> challenge" (support marked `own` counted apart from independent support, never in it), the Ruling one of `stands`, `upheld`, `downgraded`, `upgraded` or `dismissed`, with at most ` (narrowed)` or ` (sub-point withdrawn)`, and a Severity cell that agrees with it. Then copy the file to `panel-ruling.md` in the folder, and add at its end a line `Calls: <seats> seats, <chair> chair, <retries> retries.`
+
+**Accepted limitations, in a forge ruling only.** The chair may accept a `MAJOR` item as a stated limitation when all of these hold: the candidate's `## Limitations` section states it; it narrows the candidate's scope rather than breaking its core claim (it does not say that prior work already answers the question, that the claim cannot be shown false, that the data it needs does not exist, or that the minimal experiment cannot be run); and the hypotheses claim nothing beyond it. Never a `FATAL` item, never a dismissed one. The item keeps its severity and its ruling word in the Items table, and the ruling lists it in a section `## Accepted limitations`, after Disputes, one line per item: `- P03: "<exact quote from the candidate's Limitations section>" - <why it narrows rather than breaks>`, or `None.`. With `--candidate`, the check holds every line to an item that is pooled and ruled `MAJOR` (stands or upheld at `MAJOR`, or downgraded or upgraded to it), a quote that appears word for word inside the candidate's `## Limitations` section, and no item listed twice. Without `--candidate`, any accepted line fails: only a forge ruling may accept limitations. A ruling without the section accepts nothing.
+
+The check also gives `data.open` (the items ruled `FATAL`, and those ruled `MAJOR` and not accepted, in table order), `data.accepted` (the items accepted as stated limitations) and `data.reseat` (the personas among the open items' sources, the seats of a forge's next re-check, with `reviewer-2`).
 
 If the chair fails twice, write `panel-ruling.md` with the facts only: a first line "No ruling: the area chair did not answer.", then one table row per pooled item with its ID, location, finding, pooled severity, `raised_by`, and its round-2 stances in the form above. No ruling and no summary of your own.
+
+### Re-check
+
+In a question forge's rounds 2 to 5, mode critique re-checks the revision instead of seating every attack and test seat again. The caller names the seats (each persona among the sources of an item open after the round before, which is that ruling's `data.reseat`, and `reviewer-2` always), writes each seat's open items to `<folder>/panel/recheck/<name>-open.json` (`[]` when it has none), and gives the files: the revised candidate, the round before's `revision.md` and `panel-ruling.md`, and the prior-work files.
+
+- **Seat** the named seats: `brutal-scholar persona panel --panel ideas --json`, with `--skip <name>=<why>` for every other voting seat, the reason "re-check: none of its items is open".
+- **The re-check is round 1.** Dispatch each named seat once, whatever its roles, with `Task: ideas recheck`, those files and its own open file; its answer goes to `<folder>/panel/recheck/<name>.json`. Check it with `--task ideas-recheck`. A seat restates each of its open items the revision did not answer, with current evidence, and adds any new `FATAL` or `MAJOR` item the revision created within its lens: an open item it leaves out counts as answered. Write the kept items to `<folder>/panel/round-1-items.json`, then pool them and write `panel-round1.json` as for round 1.
+- **Round 2 needs two seats.** Run it among the seats that answered the re-check, when at least two did. Otherwise skip it, and write `panel-round2.json` with the unnamed pooled list, `"stances": {}` and `"skipped": "round 2 needs two seats"`: every Items row of the ruling then reads "0 independent support, 0 own support, 0 challenge".
+- **Rule** as above, with the round's `candidate.md`.
+
+First tries: 2k + 2 for k seats, at least two; 3 for one seat (its re-check, the pool and the ruling).
 
 ## Mode propose
 
@@ -248,7 +272,7 @@ Tell the caller, briefly:
 - the files written, by full path;
 - the seats that answered, and those absent, skipped, recused or dropped, with the reasons; and whether seats ran as general-purpose subagents (the fallback);
 - the subagent calls: first tries, retries and the total, and what was rejected and why;
-- `audit` and `critique`: how many items were pooled and how many were disputed, then the `FATAL` and `MAJOR` items that stand (ID, location, one line each);
+- `audit` and `critique`: how many items were pooled and how many were disputed, then the `FATAL` and `MAJOR` items that stand (ID, location, one line each); in a forge round, also the items accepted as stated limitations and `data.open`;
 - `propose`: how many candidates each seat proposed;
 - `judge`: the top three with their Elo, the pairs the chair decided, and whether the planned rounds are complete.
 

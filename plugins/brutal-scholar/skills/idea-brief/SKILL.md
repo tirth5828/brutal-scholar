@@ -61,7 +61,7 @@ Write `brief.md` in the idea's folder, in this order:
 <how many searches, which sources, what was deferred, and the source-search allowance when prior-work.md says it was scaled down; "no close match found in this search" when that is what the search showed>
 
 ## Limits of this run
-- Subagent calls: <calls_total.calls> recorded (<by_model, such as "opus 40, sonnet 160, haiku 12">), by stage: <by_stage, such as "tournament 50, forge 162">; not recorded for: <stages>.
+- Subagent calls: <calls_total.calls> recorded (<by_model, such as "opus 40, sonnet 160, haiku 12">), by stage: <by_stage, such as "tournament 50, forge 162">; not recorded for: <stages>[; the forge stopped at the subagent cap (<used> of <limit>)].
 - <stages not run (quick mode), stages paused for the source budget and resumed, sources deferred, allowances scaled down>
 
 ## Files
@@ -95,6 +95,8 @@ Every stage records its own assumptions under "Assumptions" in its file; never c
 **Calls not recorded.** The subagent calls are the run's cost in model use: report them exactly as `data.calls_total` gives them, never an estimate. The tournament and the forge always start subagents (their persona panels). When one of them is in `data.stages` (it ran) but has no count in `data.calls_total.by_stage`, its calls were never recorded (it ran before calls were recorded, or the run stopped before it recorded them): list it after "not recorded for:", such as "not recorded for: tournament, forge", never as 0, and never present the recorded total as the run's whole cost. When every stage that ran has its count, or neither ran (quick mode), write "not recorded for: none".
 
 Quote only passages that appear in the stage files, with their pages. Choose the papers to read first for what they teach about the question, not for their citation counts.
+
+**Stopped at the cap.** When `forge.md` says, under Research question, that the forge stopped at the subagent cap, the cost line ends with the bracketed part, with the calls used and the limit that `forge.md` gives, for example "; the forge stopped at the subagent cap (112 of 120)". Otherwise leave that part out. Never drop it when the forge stopped: its result is then partial.
 
 ## Step 4. Checkpoint
 

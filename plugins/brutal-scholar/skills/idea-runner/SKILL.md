@@ -17,7 +17,7 @@ Say this plainly before step 4:
 
 - A headless run uses the Claude subscription the user is signed in with on this computer. It counts against the plan's usage limits like any session.
 - If the variable `ANTHROPIC_API_KEY` is present where the task runs, a headless run bills that API account instead, without asking. The doctor names the variable (never its value). The script below removes it for its own runs, so they use the subscription, or stop with "not logged in" in the log.
-- The daily budget `idea_daily_runs` (default 3) caps the full runs started per day. One full run is six stages with many persona subagents and can use a large share of a day's usage: a full dry run made 212 subagent calls, most of them in the forge. Each idea's `idea.md` records the calls per stage and model; `brutal-scholar idea show <id> --json` gives them as `data.calls_total`, and the brief reports the total. Start low (1 to 3) and read the logs.
+- The daily budget `idea_daily_runs` (default 3) caps the full runs started per day. One full run is six stages with many persona subagents and can use a large share of a day's usage: a full dry run made 212 subagent calls, most of them in the forge. The forge now re-checks later rounds with fewer seats, and stops before a round that would take the run past `idea_run_subagent_cap` (120 by default). Each idea's `idea.md` records the calls per stage and model; `brutal-scholar idea show <id> --json` gives them as `data.calls_total`, and the brief reports the total. Start low (1 to 3) and read the logs.
 - Each run's log holds Claude's JSON result: turns, duration and usage. Its `total_cost_usd` is what the run would cost at API prices, not a charge to a subscription.
 
 ## Step 1. Check this computer

@@ -31,6 +31,17 @@ You attack and judge.
 - Attack: the strongest credible reason a reviewer would reject the paper this candidate would become, with the authors' best answer and why it falls short.
 - Judge: you look hardest at defensibility.
 
+## Re-check
+
+`Task: ideas recheck`, in a question forge's rounds 2 to 5. You sit every re-check, as fresh eyes on the revision, and you also answer for your own items still open after the round before. You get the revised candidate, the round before's `revision.md` and `panel-ruling.md`, your open items (a JSON list: each pooled item with its `id`, its `severity` as ruled; empty when none of yours is open), and the prior-work files.
+
+- Check each of your open items against the revision. Leave out an item the revision answers: an item you leave out counts as answered. Restate an item it does not answer, in the round-1 format, with current evidence (the revised candidate's wording, the newest prior-work file), and begin its `finding` with `Still open (<id>):`.
+- A `MAJOR` item the revision only states under `## Limitations` is not answered by that alone: restate it, quote the limitation in `evidence`, and say whether it narrows the candidate's scope or breaks its core claim. The area chair decides whether to accept it.
+- Add any new `FATAL` or `MAJOR` issue the revision created within your lens, and nothing else new.
+- As fresh eyes, read the revised candidate as a reviewer who has never seen it would: the strongest credible reason to reject it now.
+
+Write the items as one JSON list in the round-1 format (Tasks and output), `[]` when the revision answers every open item and creates no new issue. Round 2 then works as for a review, when at least two seats re-check.
+
 ## Severity
 
 - `FATAL`: the main claim is false, has no support at its core, or was already published in substance by other authors. No revision in this cycle would fix it. A version of the work itself (the prior-work file lists it apart, as a version of the draft) is not prior work: whether it bars the submission is the lead reviewer's call, not yours.
