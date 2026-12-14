@@ -13,7 +13,7 @@ Write the one page the researcher reads first. Everything in it comes from the s
 brutal-scholar idea show <id> --json
 ```
 
-`data.artifacts` lists the files present, `data.mode` says full or quick, and `data.folder` is where they are. Read each that exists: `intake.md`, `prior-work.md`, `tournament.md`, `forge.md`, `lit-review.md`, `refs.bib`. Quick mode has only the first two.
+`data.artifacts` lists the files present, `data.mode` says full or quick, and `data.folder` is where they are. Read each that exists: `intake.md`, `prior-work.md`, `tournament.md`, `forge.md`, `lit-review.md`, `refs.bib`. Quick mode has only the first two. `data.calls_total` is the run's subagent calls so far: `calls` in all, `by_model` and `by_stage`, as each stage recorded them in `idea.md`.
 
 ## Step 2. Decide what the brief opens with
 
@@ -60,6 +60,10 @@ Write `brief.md` in the idea's folder, in this order:
 ## What was searched
 <how many searches, which sources, what was deferred, and the source-search allowance when prior-work.md says it was scaled down; "no close match found in this search" when that is what the search showed>
 
+## Limits of this run
+- Subagent calls: <calls_total.calls> in all (<by_model, such as "opus 40, sonnet 160, haiku 12">), by stage: <by_stage, such as "tournament 50, forge 162">. Stages that started none recorded none; say "none recorded" when the total is 0.
+- <stages not run (quick mode), stages paused for the source budget and resumed, sources deferred, allowances scaled down>
+
 ## Files
 - [Intake](intake.md) - [Prior work](prior-work.md) - [Tournament](tournament.md) - [Forge](forge.md) - [Literature review](lit-review.md) - [BibTeX](refs.bib)
 (only the files that exist)
@@ -68,7 +72,7 @@ Write `brief.md` in the idea's folder, in this order:
 <the reading chosen at intake, and every assumption the stages recorded>
 ```
 
-Keep it to about one page. Quote only passages that appear in the stage files, with their pages. Choose the papers to read first for what they teach about the question, not for their citation counts.
+Keep it to about one page. The subagent calls are the run's cost in model use: report them exactly as `data.calls_total` gives them, never an estimate. Quote only passages that appear in the stage files, with their pages. Choose the papers to read first for what they teach about the question, not for their citation counts.
 
 ## Step 4. Checkpoint
 

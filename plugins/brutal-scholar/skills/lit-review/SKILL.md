@@ -11,14 +11,16 @@ Write the review the researcher would start their related-work section from. It 
 
 ## Step 0. Check the budget
 
-A full review can spend most of a day's OpenAlex budget. Check first:
+The review sends at most 20 `sources search` calls (Step 2: up to 6 themes, up to 3 queries each, is 18) and up to 10 `refs` or `cites` calls (one hop each way from up to 5 anchors), which spend about one OpenAlex search between them. `sources get` and `sources fetch` spend none. With the 10 searches every stage leaves for other work, the review needs **30 OpenAlex searches left** before it starts. This gate is kept here and nowhere else; the `brutal-scholar:idea-pipeline` skill cites it rather than checking a number of its own. How the command counts, and what its fields mean, is in that skill's "Budget the source searches".
 
 ```
 brutal-scholar sources budget --json
 ```
 
-- Fewer than 40 OpenAlex requests left: in a pipeline run, stop without checkpointing; the pipeline resumes after the daily reset. When the user asked for the review directly, tell them what is left and offer a smaller review (fewer hops, abstracts only) or waiting until tomorrow.
-- Otherwise go on, and check again before the citation hops.
+Read `data.openalex.searches_left`.
+
+- Fewer than 30 OpenAlex searches left: in a pipeline run, stop without checkpointing and say "lit-review paused: <N> OpenAlex searches left, gate 30"; the pipeline resumes it after the daily reset. When the user asked for the review directly, tell them what is left and offer a smaller review (fewer themes, no hops, abstracts only) or waiting until tomorrow.
+- Otherwise go on. Keep count: never send more than 20 `sources search` calls. Check again before the citation hops (Step 2.3).
 
 ## Step 1. Know what the review is for
 
@@ -28,7 +30,7 @@ Write down, for yourself, the 3 to 6 themes a reader needs to understand the que
 
 ## Step 2. Collect candidates
 
-For each theme, write two or three short queries (a few words each, never the seed's text, never more than 300 characters).
+For each theme, write two or three short queries (a few words each, never the seed's text, never more than 300 characters). Up to 6 themes and 3 queries each stay within the review's 20 `sources search` calls (Step 0).
 
 1. **The researcher's library first** (on this machine, nothing is sent):
 
@@ -43,12 +45,14 @@ For each theme, write two or three short queries (a few words each, never the se
    ```
 
    `data.results` are merged across sources; `in_library` is the entry id when the researcher already has the paper. `data.deferred` lists sources skipped because they were down or out of budget: record them.
-3. **One citation hop** from the 3 to 5 anchor papers (the closest work in `prior-work.md`), backward and forward:
+3. **One citation hop** from the 3 to 5 anchor papers (the closest work in `prior-work.md`), backward and forward. First check the budget again: with fewer than 11 OpenAlex searches left (the hops' one search plus the 10 kept for other work), skip the hops and say so under "Searches". Otherwise:
 
    ```
-   brutal-scholar sources refs <doi or arXiv id> -k 25 --purpose <id> --json
-   brutal-scholar sources cites <doi or arXiv id> -k 25 --purpose <id> --json
+   brutal-scholar sources refs <doi, arXiv ID or OpenAlex ID> -k 25 --purpose <id> --json
+   brutal-scholar sources cites <doi, arXiv ID or OpenAlex ID> -k 25 --purpose <id> --json
    ```
+
+   Both take an identifier, never a title. Take it from the paper's row in `prior-work.md`, or from the `ids` of its result in a `sources search`.
 
 Keep a list of every search run: the query, the source, the number of results, and what was deferred.
 
@@ -56,8 +60,8 @@ Keep a list of every search run: the query, the source, the number of results, a
 
 Select 20 to 40 papers: the anchor papers, the strongest papers per theme, and recent work (the last three years) next to the classics. Drop papers that are off the question even if they match the words.
 
-- For every selected paper, get its record and abstract: `brutal-scholar sources get <doi or arXiv id> --json`.
-- For the 10 to 15 most central papers, read the full text when it is open access: `brutal-scholar sources fetch <doi or arXiv id> --json` downloads the PDF into the data folder and writes page-anchored text beside it. Read that text.
+- For every selected paper, get its record and abstract: `brutal-scholar sources get <doi, arXiv ID or OpenAlex ID> --purpose <id> --json`. It takes an identifier, never a title: take it from the `ids` of the paper's search result.
+- For the 10 to 15 most central papers, read the full text when it is open access: `brutal-scholar sources fetch <doi, arXiv ID or OpenAlex ID> --purpose <id> --json` downloads the PDF into the data folder and writes page-anchored text beside it. Read that text.
 - Mark each paper as "full text" or "abstract only". Report results only from what was read; otherwise write "not reported in the abstract".
 
 ## Step 4. Write lit-review.md
