@@ -70,6 +70,48 @@ def test_the_merged_record_takes_each_field_from_the_source_trusted_for_it():
     assert record["licence"] == "cc-by" and record["cited_by"] == 9 and record["in_library"] is None
 
 
+PREPRINT = dict(arxiv="2303.02011", authors=("Ada Example",))
+PUBLISHED_DOI = "10.1287/opre.2023.0217"
+
+
+def _venue_year(*works):
+    record = discover.combine(list(works))
+    return record["venue"], record["year"], record["ids"].get("doi"), record["ids"].get("arxiv")
+
+
+@pytest.mark.parametrize("published", [
+    work("openalex", "Fair Ranking", doi=PUBLISHED_DOI, venue="Operations Research", year=2025, **PREPRINT),
+    work("crossref", "Fair Ranking", doi=PUBLISHED_DOI, venue="Operations Research", year=2025),
+])
+def test_venue_and_year_come_from_the_published_versions_record_in_any_order(published):
+    """The dry run of 2026-12-14 gave one work two years and venues. The published version's
+    DOI-registered record (OpenAlex or Crossref) gives the venue and the year together; arXiv gives
+    the preprint's own ID. The order the records arrive in changes nothing."""
+    preprint = work("arxiv", "Fair Ranking", year=2023, **PREPRINT)
+    want = ("Operations Research", 2025, PUBLISHED_DOI, "2303.02011")
+    assert _venue_year(preprint, published) == want == _venue_year(published, preprint)
+
+
+def test_the_published_year_wins_even_when_its_record_names_no_venue():
+    preprint = work("arxiv", "Fair Ranking", year=2023, **PREPRINT)
+    published = work("openalex", "Fair Ranking", doi=PUBLISHED_DOI, venue=None, year=2025, **PREPRINT)
+    assert _venue_year(preprint, published)[:2] == (None, 2025) == _venue_year(published, preprint)[:2]
+
+
+def test_an_openalex_record_of_the_preprint_yields_to_crossrefs_published_record():
+    oa_preprint = work("openalex", "Fair Ranking", doi="10.48550/arxiv.2303.02011", venue="arXiv (Cornell University)",
+                       year=2023)
+    published = work("crossref", "Fair Ranking", doi=PUBLISHED_DOI, venue="Operations Research", year=2025)
+    assert _venue_year(oa_preprint, published)[:2] == ("Operations Research", 2025)
+
+
+def test_a_preprint_alone_is_named_as_the_preprint():
+    """arXiv's own record: venue arXiv and the year of its first version. Its free-text journal
+    reference is the authors' note, not DOI-registered metadata, so it never pairs with that year."""
+    preprint = work("arxiv", "Large N", arxiv="hep-th/9711200", year=1997, venue="Adv.Theor.Math.Phys.2:231-252,1998")
+    assert _venue_year(preprint)[:2] == ("arXiv", 1997)
+
+
 def test_text_from_a_source_is_cleaned_before_it_leaves():
     w = work("crossref", "Title​ with‮ hidden\x07 marks", doi="10.1/z", abstract="A" * 5000)
     record = discover.merge([lookup("crossref", w)])[0]

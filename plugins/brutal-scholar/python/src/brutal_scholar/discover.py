@@ -60,10 +60,14 @@ AUTHORS_SHOWN = 10
 YEAR_MIN, YEAR_MAX = 1900, 2100
 PDF_ACCEPT = "application/pdf"
 
-# Which source is believed first, per field (see resolve.py for the same reasoning).
+# Which source is believed first, per field (see resolve.py for the same reasoning). The order the
+# records arrive in never matters: every field is picked by source.
 _TITLE_ORDER = (ARXIV, OPENALEX, CROSSREF, DBLP, CORE)
 _AUTHOR_ORDER = (OPENALEX, ARXIV, CROSSREF, DBLP, CORE)
-_VENUE_ORDER = (OPENALEX, CROSSREF, DBLP, ARXIV, CORE)
+# Venue and year come together, from one record (`_venue_year`): the published version's
+# DOI-registered record first (OpenAlex, Crossref, then dblp), else the arXiv preprint's own.
+_PUBLISHED_ORDER = (OPENALEX, CROSSREF, DBLP)
+_VENUE_ORDER = (OPENALEX, CROSSREF, DBLP, CORE, ARXIV)
 _ABSTRACT_ORDER = (ARXIV, OPENALEX, CORE, CROSSREF)
 _PDF_ORDER = (ARXIV, OPENALEX, CORE)
 
@@ -265,6 +269,43 @@ def _published(work: Work) -> bool:
     return bool(doi) and not doi.startswith("10.48550/")
 
 
+def _preprint_venue(venue: str | None) -> bool:
+    v = (venue or "").strip().lower()
+    return "arxiv" in v or v == "corr"
+
+
+def _venue_year(works: Sequence[Work]) -> tuple[str | None, int | None]:
+    """(venue, year) of a work from its records, by a fixed precedence:
+
+    1. The published version: the first record, in _PUBLISHED_ORDER, that carries a publisher DOI or
+       names a venue other than arXiv. Its venue and its year (the DOI-registered metadata). When it
+       has no year, the next such record's.
+    2. Otherwise the preprint: venue "arXiv", and the year of arXiv's own record (its first version).
+       arXiv's free-text journal reference is the authors' note, never the venue.
+    3. Otherwise the first record, in _VENUE_ORDER, that names a venue, and the first that has a year.
+    """
+    published = [w for s in _PUBLISHED_ORDER for w in works
+                 if w.source == s and (_published(w) or (w.venue and not _preprint_venue(w.venue)))]
+    if published:
+        first = published[0]
+        venue = first.venue
+        year = next((w.year for w in published if w.year), None)
+        if venue and _preprint_venue(venue):
+            venue = "arXiv"
+        return venue, year or next((w.year for w in _in_order(works, _VENUE_ORDER) if w.year), None)
+    preprints = [w for w in works if w.source == ARXIV or _preprint_venue(w.venue)]
+    if preprints:
+        own = next((w.year for w in works if w.source == ARXIV and w.year), None)
+        return "arXiv", own or next((w.year for w in _in_order(works, _VENUE_ORDER) if w.year), None)
+    ordered = _in_order(works, _VENUE_ORDER)
+    return (next((w.venue for w in ordered if w.venue), None), next((w.year for w in ordered if w.year), None))
+
+
+def _in_order(works: Sequence[Work], order: Sequence[str]) -> list[Work]:
+    """The records sorted by the source order (stable within a source), others last."""
+    return sorted(works, key=lambda w: _rank(order, w.source))
+
+
 def _keys(work: Work) -> list[str]:
     ids = normalise_ids(work.ids)
     keys = [f"doi:{d}" for d in [ids.doi, *ids.alt_dois] if d]
@@ -376,15 +417,11 @@ def combine(works: Sequence[Work], library: Callable | None = None) -> dict:
     """One record from several sources' records of the same work. Every string is cleaned."""
     title_w = _pick(works, _TITLE_ORDER, lambda w: w.title)
     author_w = _pick(works, _AUTHOR_ORDER, lambda w: w.authors)
-    venue_w = _pick(works, _VENUE_ORDER, lambda w: w.venue)
     abstract_w = _pick(works, _ABSTRACT_ORDER, lambda w: w.abstract)
     ids = _merged_ids(works)
     title = clean(title_w.title if title_w else "", TITLE_MAX)
     authors = [clean(a.name, NAME_MAX) for a in (author_w.authors if author_w else [])]
-    venue = venue_w.venue if venue_w else None
-    if venue and "arxiv" in venue.lower():
-        venue = "arXiv"
-    year = venue_w.year if venue_w and venue_w.year else next((w.year for w in works if w.year), None)
+    venue, year = _venue_year(works)
     pdf = next((u for u in (_pdf_url(w) for w in sorted(works, key=lambda w: _rank(_PDF_ORDER, w.source))) if u), None)
     says = [w.oa.is_oa for w in works if w.oa is not None and w.oa.is_oa is not None]
     is_oa = True if (any(says) or (ids.arxiv and any(w.source == ARXIV for w in works))) else (False if says else None)
@@ -539,7 +576,13 @@ def _note(lookup: Lookup, name: str, step: str, searched: list, deferred: list) 
 
 
 def _work_records(given: str, clients: Clients) -> tuple[Ids, list[Work], list, list]:
-    """(the parsed ID, every source's record of the work, searched, deferred)."""
+    """(the parsed ID, every source's record of the work, searched, deferred).
+
+    OpenAlex first (free by ID or DOI): it knows the published version of a preprint. Then arXiv for
+    an arXiv ID. When OpenAlex has no record (it rests, or does not know the work), Crossref is asked
+    for the publisher DOI given, or named in arXiv's own record, so the venue and year are the
+    published version's whichever source answered (`_venue_year`).
+    """
     ids = parse_id(given)
     searched: list = []
     deferred: list = []
@@ -549,12 +592,13 @@ def _work_records(given: str, clients: Clients) -> tuple[Ids, list[Work], list, 
     if oa.ok:
         works.append(oa.work)
     arxiv_id = ids.arxiv or (oa.work.ids.arxiv if oa.ok else None)
+    ax = None
     if arxiv_id:
         ax = _guarded(ARXIV, lambda: clients.arxiv.by_id(arxiv_id))
         _note(ax, ARXIV, "the work", searched, deferred)
         if ax.ok:
             works.append(ax.work)
-    doi = ids.doi or (oa.work.ids.doi if oa.ok else None)
+    doi = ids.doi or (oa.work.ids.doi if oa.ok else None) or (ax.work.ids.doi if ax is not None and ax.ok else None)
     if doi and not oa.ok and not doi.startswith("10.48550/"):
         cr = _guarded(CROSSREF, lambda: clients.crossref.by_doi(doi))
         _note(cr, CROSSREF, "the work", searched, deferred)
