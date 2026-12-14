@@ -1,6 +1,7 @@
 """The shared-contract additions made at integration: fsutil, paths, model, config, store, index."""
 import json
 import os
+import time
 import unicodedata
 from datetime import timedelta
 
@@ -234,12 +235,25 @@ def test_detach_by_path_takes_every_version_recorded_at_it(store):
     assert [(f.path, f.sha1) for f in got.files] == [("C:/q/Copy.pdf", b)]
 
 
+def _settled(paths, *entries):
+    """Back-date the entries' entry.md by an hour, so `iter_entries` keeps them in the snapshot.
+
+    A file whose timestamp is not older than now by more than RACY_NS is left out of the snapshot,
+    since it could change again without its timestamp moving. On Windows, time.time_ns() ticks every
+    15.6 ms, so a file written a moment ago often carries exactly now's timestamp: setting RACY_NS
+    to 0 still left such a file out, about half the time.
+    """
+    past = time.time() - 3600
+    for entry in entries:
+        os.utime(paths.library / entry.slug / "entry.md", (past, past))
+
+
 def test_delete_removes_the_folder_and_the_cache_lines(store, paths, monkeypatch):
-    monkeypatch.setattr(store_mod, "RACY_NS", 0)
     monkeypatch.setattr(store_mod, "SNAPSHOT_BATCH", 1)
     keep = store.create(Entry(title="A Paper That Stays In The Library"))
     gone = store.create(Entry(title="Zanzibar Letter To Remove", abstract="private words qwertyuiop"))
     store.write_text(gone.id, "c" * 12, "pypdf", "private text")
+    _settled(paths, keep, gone)
     list(store.iter_entries())                                         # writes the snapshot and the id map
     assert "qwertyuiop" in paths.entries_cache.read_text(encoding="utf-8")
     assert gone.id in paths.library_map.read_text(encoding="utf-8")
@@ -270,10 +284,10 @@ def test_delete_refuses_an_entry_others_redirect_to_unless_forced(store, paths):
 
 
 def test_detach_file_takes_the_entry_out_of_the_snapshot_cache(store, paths, monkeypatch):
-    monkeypatch.setattr(store_mod, "RACY_NS", 0)
     monkeypatch.setattr(store_mod, "SNAPSHOT_BATCH", 1)
     entry = store.create(Entry(title="A Paper With A Private File", abstract="cut from the file: qwertyuiop",
                                files=[FileRef(path="C:/p/a.pdf", sha1="d" * 40)]))
+    _settled(paths, entry)
     list(store.iter_entries())
     assert "qwertyuiop" in paths.entries_cache.read_text(encoding="utf-8")
     entry = store.detach_file(entry.id, "d" * 40)
