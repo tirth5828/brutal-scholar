@@ -31,7 +31,7 @@ For each of the three candidates, run up to 5 rounds. Round R of candidate cN wo
 |---|---|---|
 | `candidate.md` | the candidate this round attacks | you: Step 1 for round 1, step 5 of the round before for later rounds |
 | `prior-work.md` | the fresh search on this candidate (rounds 2 to 5; round 1 uses the idea's `prior-work.md`) | the `brutal-scholar:prior-work-search` skill, run by you in step 6 of the round before |
-| each seat's answer, the pooled rounds, `panel-ruling.md` | the panel's work and the area chair's ruling | the `brutal-scholar:persona-panel` skill, with this round folder as the panel's folder |
+| each seat's answer, the pooled rounds, `panel-ruling.md` | the panel's work and the area chair's ruling | the seats and the area chair, dispatched through the `brutal-scholar:persona-panel` skill with this round folder as the panel's folder |
 | `revision.md` | what changed, issue by issue, and the search focus for the next search | you, in step 5 |
 
 Every round runs these six steps, in this order: attack, testability, rule, stop or go on, revise, search. The next round then attacks the revision together with its own fresh search, so no candidate is judged on a search made for an earlier version.
