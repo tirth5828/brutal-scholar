@@ -173,6 +173,14 @@ def _set(args, paths, cfg) -> dict:
             raise UsageError(f"idea_daily_runs is a whole number of full idea runs a day, not {args.value!r}.",
                              "For example: brutal-scholar config set idea_daily_runs 3  (0 pauses new runs)")
         new = int(word)
+    elif args.key == "idea_run_subagent_cap":
+        word = args.value.strip()
+        if not re.fullmatch(r"[0-9]+", word) or int(word) < 1:
+            raise UsageError(f"idea_run_subagent_cap is a whole number of subagent calls, at least 1, not "
+                             f"{args.value!r}.",
+                             "It caps one idea's run, all stages together. For example: brutal-scholar config set "
+                             "idea_run_subagent_cap 120  (the default; a typical full run makes 90 to 110)")
+        new = int(word)
     elif isinstance(old, bool):
         word = args.value.strip().lower()
         if word not in ("1", "true", "yes", "on", "0", "false", "no", "off"):

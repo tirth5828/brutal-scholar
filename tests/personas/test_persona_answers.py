@@ -254,3 +254,212 @@ def test_the_ruling_check_through_the_command(cli, tmp_path):
     assert "P02 has no row in the Items table" in out["data"]["retry"]
     code, out = cli("persona", "check", md, "--task", "rule", "--pooled", r1, data=False)
     assert code == 2 and "--stances" in out["error"]["fix"]
+
+
+def test_the_review_rulings_check_also_says_what_is_open_and_whom_a_re_check_seats(tmp_path):
+    r1, r2 = _panel(tmp_path)
+    out = P.check_ruling(RULING, P.load_json(r1), P.load_json(r2))
+    assert out["open"] == ["P01"] and out["accepted"] == []          # P02 went down to UNCERTAIN
+    assert out["reseat"] == ["empiricist", "historian"]
+
+
+# -- the forge's re-check rounds (2026-12-13): a re-check task, and round 2 skipped for one seat -----------
+
+def test_the_re_check_is_a_task_checked_like_an_attack():
+    assert P.task_name("ideas-recheck") == "ideas recheck" and P.TASKS["ideas recheck"] == "item"
+    no_severity = {k: v for k, v in ITEM.items() if k != "severity"}
+    out = P.check_answer("ideas recheck", [ITEM, no_severity])
+    assert not out["ok"] and len(out["kept"]) == 1
+    assert out["rejected"] == [{"index": 1, "reasons": ["`severity` is missing"]}]
+    assert P.check_answer("ideas recheck", [])["ok"]                 # every open item answered
+
+
+def test_a_re_check_answer_through_the_command_needs_nothing_more(cli, tmp_path):
+    path = write(tmp_path, [ITEM])
+    code, out = cli("persona", "check", path, "--task", "ideas-recheck", data=False)
+    assert code == 0 and out["data"]["ok"] and out["data"]["task"] == "ideas recheck"
+    assert out["data"]["counts"]["MAJOR"] == 1
+
+
+def _one_seat(tmp_path):
+    """A re-check with one seat: round 2 skipped, its file with empty stances."""
+    pooled = [{**ITEM, "id": "P01", "sources": [{"persona": "reviewer-2", "index": 0, "severity": "MAJOR"}]}]
+    r1 = {"seats": [{"name": "reviewer-2", "model": "sonnet"}], "pooled": pooled}
+    r2 = {"pooled": [{k: v for k, v in pooled[0].items() if k != "sources"}], "stances": {},
+          "skipped": "round 2 needs two seats", "absent": [], "retries": [], "rejected": [],
+          "calls": {"seats": 0, "chair": 0, "retries": 0}}
+    return write(tmp_path, r1, "panel-round1.json"), write(tmp_path, r2, "panel-round2.json")
+
+
+ONE_SEAT_RULING = """# Panel ruling
+
+## Items
+
+| ID | Location | Finding | Severity | Raised by | Round 2 | Ruling |
+|---|---|---|---|---|---|---|
+| P01 | Method, step 2 | Moves the passages | MAJOR | 1 of 1 | 0 independent support, 0 own support, 0 challenge | stands |
+"""
+
+
+def test_a_ruling_with_round_2_skipped_reads_no_stances(tmp_path, cli):
+    r1, r2 = _one_seat(tmp_path)
+    assert P.round2_cell("P01", P.load_json(r2)["stances"]) == "0 independent support, 0 own support, 0 challenge"
+    out = P.check_ruling(ONE_SEAT_RULING, P.load_json(r1), P.load_json(r2))
+    assert out["ok"], out["problems"]
+    assert out["open"] == ["P01"] and out["reseat"] == ["reviewer-2"]
+    bad = ONE_SEAT_RULING.replace("0 independent support, 0 own support", "1 independent support, 0 own support")
+    assert not P.check_ruling(bad, P.load_json(r1), P.load_json(r2))["ok"]
+    md = write(tmp_path, ONE_SEAT_RULING, "ruling.md")
+    code, out = cli("persona", "check", md, "--task", "rule", "--pooled", r1, "--stances", r2, data=False)
+    assert code == 0 and out["data"]["ok"] and out["data"]["open"] == ["P01"]
+
+
+# -- accepted limitations: a forge ruling may accept a MAJOR item the candidate states ----------------------
+
+CANDIDATE = """Answers the ruling of round 1.
+
+### c5
+Swap only the scorer
+
+## Hypotheses
+- H1: on English queries, swapping the scorer alone moves nDCG@10 by at least 2 points.
+
+## Limitations
+- The study covers English-language queries only.
+- Retrieval depth is fixed at k = 10,
+  as in the baseline.
+
+### Minimal experiment
+Run on MS MARCO dev with the depth the baseline uses.
+"""
+
+
+def _forge_panel(tmp_path):
+    def item(pid, sev, *names):
+        return {**ITEM, "id": pid, "severity": sev,
+                "sources": [{"persona": n, "index": i, "severity": sev} for i, n in enumerate(names)]}
+    r1 = {"seats": [{"name": n, "model": "sonnet"} for n in ("reviewer-2", "historian", "mathematician", "empiricist")],
+          "pooled": [item("P01", "FATAL", "historian"), item("P02", "FATAL", "reviewer-2"),
+                     item("P03", "MAJOR", "reviewer-2", "empiricist"), item("P04", "MAJOR", "mathematician"),
+                     item("P05", "MAJOR", "historian"), item("P06", "MINOR", "empiricist")]}
+    r2 = {"stances": {}}
+    return P.load_json(write(tmp_path, r1, "panel-round1.json")), P.load_json(write(tmp_path, r2, "panel-round2.json"))
+
+
+def _row(pid, sev, raised, ruling):
+    return f"| {pid} | Method | One line | {sev} | {raised} of 4 | 0 independent support, 0 own support, 0 challenge " \
+           f"| {ruling} |"
+
+
+FORGE_RULING = "\n".join([
+    "# Panel ruling", "", "## Items", "",
+    "| ID | Location | Finding | Severity | Raised by | Round 2 | Ruling |", "|---|---|---|---|---|---|---|",
+    _row("P01", "FATAL", 1, "stands"), _row("P02", "MAJOR (from FATAL)", 1, "downgraded"),
+    _row("P03", "MAJOR", 2, "upheld"), _row("P04", "MAJOR", 1, "stands (narrowed)"),
+    _row("P05", "none", 1, "dismissed"), _row("P06", "MINOR", 1, "stands"),
+    "", "## Disputes", "", "None.", "",
+    "## Accepted limitations", "", "{accepted}", "",
+    "## Dismissed", "", "- P05: the overlap is with a version of the work itself.", ""])
+
+ENGLISH = '- P03: "The study covers English-language queries only." - it narrows the setting; H1 claims English only.'
+DEPTH = '- P02: "Retrieval depth is fixed at k = 10, as in the baseline." - a fixed depth narrows what is compared.'
+
+
+def test_a_forge_ruling_may_accept_a_major_item_the_candidate_states(tmp_path):
+    r1, r2 = _forge_panel(tmp_path)
+    out = P.check_ruling(FORGE_RULING.format(accepted=ENGLISH), r1, r2, CANDIDATE)
+    assert out["ok"], out["problems"]
+    assert out["accepted"] == ["P03"]
+    assert out["open"] == ["P01", "P02", "P04"]                    # FATAL, MAJOR (from FATAL), MAJOR not accepted
+    assert out["reseat"] == ["historian", "mathematician", "reviewer-2"]
+
+
+def test_an_item_downgraded_to_major_may_be_accepted_and_a_quote_may_span_a_wrapped_line(tmp_path):
+    r1, r2 = _forge_panel(tmp_path)
+    out = P.check_ruling(FORGE_RULING.format(accepted=ENGLISH + "\n" + DEPTH), r1, r2, CANDIDATE)
+    assert out["ok"], out["problems"]
+    assert out["accepted"] == ["P03", "P02"] and out["open"] == ["P01", "P04"]
+    assert out["reseat"] == ["historian", "mathematician"]
+
+
+def test_an_item_upgraded_to_major_may_be_accepted(tmp_path):
+    r1, r2 = _forge_panel(tmp_path)
+    text = FORGE_RULING.replace(_row("P06", "MINOR", 1, "stands"), _row("P06", "MAJOR (from MINOR)", 1, "upgraded"))
+    out = P.check_ruling(text.format(accepted=ENGLISH.replace("P03", "P06")), r1, r2, CANDIDATE)
+    assert out["ok"], out["problems"]
+    assert out["accepted"] == ["P06"]
+    assert "P06" not in out["open"] and "P03" in out["open"]
+
+
+@pytest.mark.parametrize("accepted", ["None.", ""])
+def test_a_ruling_that_accepts_nothing_passes_with_or_without_the_candidate(tmp_path, accepted):
+    r1, r2 = _forge_panel(tmp_path)
+    text = FORGE_RULING.format(accepted=accepted)
+    for candidate in (None, CANDIDATE):
+        out = P.check_ruling(text, r1, r2, candidate)
+        assert out["ok"], out["problems"]
+        assert out["accepted"] == [] and out["open"] == ["P01", "P02", "P03", "P04"]
+    no_section = text[:text.index("## Accepted limitations")] + text[text.index("## Dismissed"):]
+    assert P.check_ruling(no_section, r1, r2)["ok"]
+
+
+@pytest.mark.parametrize("line, problem", [
+    (ENGLISH.replace("P03", "P01"), "accepted limitation P01: P01 is ruled FATAL, and a FATAL item is never accepted"),
+    (ENGLISH.replace("P03", "P05"), "accepted limitation P05: P05 is dismissed, so there is nothing to accept"),
+    (ENGLISH.replace("P03", "P06"), "accepted limitation P06: P06 is ruled MINOR: only an item ruled MAJOR"),
+    (ENGLISH.replace("P03", "P09"), "accepted limitation P09: P09 is not a pooled ID"),
+    (ENGLISH + "\n" + ENGLISH, "accepted limitation P03 is listed twice"),
+    (ENGLISH.replace("English-language queries only", "every language"),
+     "accepted limitation P03: the quote is not in the candidate's ## Limitations section, word for word"),
+    ('- P03: "Run on MS MARCO dev with the depth the baseline uses." - it narrows the data.',
+     "accepted limitation P03: the quote is in the candidate but outside its ## Limitations section"),
+    ('- P03: "Swap only the scorer" - the title says so.',
+     "accepted limitation P03: the quote is in the candidate but outside its ## Limitations section"),
+    ("- P03 English only, a narrower setting", "Accepted limitations: '- P03 English only, a narrower setting' is not "
+                                              "a line of the form - P03: \""),
+])
+def test_an_accepted_limitation_that_breaks_a_condition_is_named(tmp_path, line, problem):
+    r1, r2 = _forge_panel(tmp_path)
+    out = P.check_ruling(FORGE_RULING.format(accepted=line), r1, r2, CANDIDATE)
+    assert not out["ok"]
+    assert any(p.startswith(problem) for p in out["problems"]), out["problems"]
+    assert problem.split(":")[0] in out["retry"] and "panel-ruling.md" in out["retry"]
+    if "twice" not in problem:                                       # an acceptance that fails closes nothing
+        assert "P03" in out["open"] or "P03" not in line
+    else:                                                            # the first of the two lines still stands
+        assert out["accepted"] == ["P03"]
+
+
+def test_only_a_forge_ruling_may_accept_a_limitation(tmp_path):
+    r1, r2 = _forge_panel(tmp_path)
+    out = P.check_ruling(FORGE_RULING.format(accepted=ENGLISH), r1, r2)
+    assert not out["ok"] and out["accepted"] == [] and "P03" in out["open"]
+    assert out["problems"] == ["the Accepted limitations section lists P03, but only a forge ruling may accept "
+                               "limitations: pass --candidate"]
+
+
+def test_a_candidate_with_no_limitations_section_has_nothing_to_accept(tmp_path):
+    r1, r2 = _forge_panel(tmp_path)
+    bare = CANDIDATE[:CANDIDATE.index("## Limitations")] + CANDIDATE[CANDIDATE.index("### Minimal"):]
+    out = P.check_ruling(FORGE_RULING.format(accepted=ENGLISH), r1, r2, bare)
+    assert out["problems"] == ["accepted limitation P03: the candidate has no ## Limitations section"]
+
+
+def test_the_forge_ruling_check_through_the_command(cli, tmp_path):
+    pooled, _ = _forge_panel(tmp_path)
+    r1 = write(tmp_path, pooled, "r1.json")
+    r2 = write(tmp_path, {"stances": {}}, "r2.json")
+    cand = write(tmp_path, CANDIDATE, "candidate.md")
+    md = write(tmp_path, FORGE_RULING.format(accepted=ENGLISH), "ruling.md")
+    code, out = cli("persona", "check", md, "--task", "rule", "--pooled", r1, "--stances", r2, "--candidate", cand,
+                    data=False)
+    assert code == 0 and out["data"]["ok"], out
+    assert out["data"]["accepted"] == ["P03"] and out["data"]["open"] == ["P01", "P02", "P04"]
+    assert out["data"]["reseat"] == ["historian", "mathematician", "reviewer-2"]
+    code, out = cli("persona", "check", md, "--task", "rule", "--pooled", r1, "--stances", r2, data=False)
+    assert code == 0 and not out["data"]["ok"] and "pass --candidate" in out["data"]["retry"]
+    code, out = cli("persona", "check", md, "--task", "rule", "--pooled", r1, "--stances", r2,
+                    "--candidate", tmp_path / "nowhere.md", data=False)
+    assert code == 2 and "candidate.md" in out["error"]["fix"]
+    code, out = cli("persona", "check", md, "--task", "ideas-recheck", "--candidate", cand, data=False)
+    assert code == 2 and "--task rule" in out["error"]["fix"]

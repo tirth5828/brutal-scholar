@@ -91,3 +91,15 @@ def test_setup_settings_on_an_empty_data_folder(cli, data):
     cfg = out["data"]["config"]
     assert cfg["venue_constraints"] == {} and cfg["idea_daily_runs"] == 3 and cfg["panel_cap"] is None
     assert cfg["drop_folder"] == "" and cfg["capture_channel"] == ""
+
+
+def test_the_per_run_subagent_cap(cli, data):
+    assert cli("config", "show")[1]["data"]["config"]["idea_run_subagent_cap"] == 120
+    assert cli("config", "set", "idea_run_subagent_cap", "90")[0] == 0 and stored(data)["idea_run_subagent_cap"] == 90
+    assert cli("config", "set", "idea_run_subagent_cap", " 1 ")[0] == 0 and stored(data)["idea_run_subagent_cap"] == 1
+    for bad in ("0", "-5", "lots", "1.5", "", "none"):
+        code, out = cli("config", "set", "idea_run_subagent_cap", bad)
+        assert code == 2, bad
+        assert "idea_run_subagent_cap is a whole number of subagent calls, at least 1" in out["error"]["message"]
+        assert "config set idea_run_subagent_cap 120" in out["error"]["fix"]
+    assert stored(data)["idea_run_subagent_cap"] == 1

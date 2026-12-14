@@ -10,6 +10,7 @@ from .fsutil import read_json, write_json_atomic
 from .paths import DataPaths
 
 CONFIG_SCHEMA = 1
+IDEA_RUN_SUBAGENT_CAP = 120     # a backstop: a typical full run makes about 90 to 110 subagent calls (ADR 0009)
 
 
 @dataclass
@@ -38,6 +39,8 @@ class Config:
     venue_constraints: dict = field(default_factory=dict)  # within_days, rank_floor, ccf_floor, virtual_required,
                                                            # open_access, max_fee_usd (venue-finder's hard filters)
     idea_daily_runs: int = 3                             # full idea runs started per day
+    idea_run_subagent_cap: int = IDEA_RUN_SUBAGENT_CAP   # subagent calls one idea's run may make, all stages
+                                                         # together; the forge stops before a round past it
     drop_folder: str = ""                                # where the phone drops captured seeds
     capture_channel: str = ""                            # shortcut | remote | email | chat
     review_embargo_default: bool = False                 # a new review is library-only unless told otherwise

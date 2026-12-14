@@ -432,7 +432,7 @@ STANCES = ("support", "challenge")
 PROPOSAL_KEYS = ("title", "question", "change", "first_test", "evidence")
 TITLE_WORDS = 12
 TASKS = {   # task as the prompt names it -> what each element is
-    "review round 1": "item", "ideas attack": "item", "ideas test": "item",
+    "review round 1": "item", "ideas attack": "item", "ideas test": "item", "ideas recheck": "item",
     "review round 2": "stance", "ideas propose": "proposal", "ideas judge": "judgment",
     "pool": "pooled", "split": "ruling", "rule": "markdown",
 }
@@ -704,12 +704,118 @@ def _table_rows(text: str) -> list[list[str]]:
     return rows
 
 
-def check_ruling(text: str, round1: dict, round2: dict) -> dict:
-    """The Items table of panel-ruling.md against panel-round1.json and panel-round2.json."""
+def _ruled_severity(word: str, sev_cell: str, old):
+    """The severity an item leaves the ruling with: None when dismissed; the new one when re-rated (the pooled
+    one when the Severity cell does not say it); the pooled one otherwise, an unreadable ruling word included."""
+    if word == "dismissed":
+        return None
+    if word in ("downgraded", "upgraded"):
+        f = _FROM.match(sev_cell)
+        return f["new"] if f and f["new"] in SEVERITIES else old
+    return old
+
+
+# -- accepted limitations (a forge ruling only) ---------------------------------------------------------
+# The area chair may accept a MAJOR item that the candidate states under `## Limitations`, when it narrows
+# the candidate's scope rather than breaking its core claim. The ruling lists each in `## Accepted
+# limitations` (after Disputes) as `- P03: "<exact quote from the candidate's Limitations>" - <why>`.
+
+_ACCEPTED_HEAD = re.compile(r"(?im)^##[ \t]+accepted limitations[ \t]*$")
+_LIMITS_HEAD = re.compile(r"(?im)^##[ \t]+limitations[ \t]*$")
+_ACCEPTED_LINE = re.compile(r"^[-*][ \t]+(?P<id>P\d+)[ \t]*:[ \t]*[\"“](?P<quote>.+?)[\"”][ \t]+"
+                            r"[-–—]+[ \t]+(?P<why>\S.*)$")
+ACCEPTED_FORM = ('- P03: "<exact quote from the candidate\'s Limitations section>" - '
+                 '<why it narrows rather than breaks>')
+
+
+def section_body(text: str, head: re.Pattern, end: str = r"(?m)^#{1,2}[ \t]") -> str | None:
+    """The text under the first heading `head` matches, up to the next heading `end` matches; None without one."""
+    m = head.search(text or "")
+    if not m:
+        return None
+    rest = text[m.end():]
+    nxt = re.search(end, rest)
+    return rest[:nxt.start()] if nxt else rest
+
+
+def _flat(text: str) -> str:
+    return " ".join(str(text or "").split())
+
+
+def check_accepted(text: str, ruled: dict, candidate: str | None) -> tuple[list[str], list[str]]:
+    """(the IDs the ruling validly accepts as stated limitations, the problems) for its Accepted limitations.
+
+    `ruled` maps each pooled ID to the severity it leaves the ruling with (None when dismissed). A missing
+    section, or one that reads "None.", accepts nothing and is fine. Without the candidate, any accepted line
+    is a problem: only a forge ruling may accept limitations.
+    """
+    body = section_body(text, _ACCEPTED_HEAD)
+    if body is None:
+        return [], []
+    lines = [ln.strip() for ln in body.splitlines() if ln.strip()]
+    lines = [ln for ln in lines if ln.strip("*_ ").rstrip(".").strip().lower() != "none"]
+    if not lines:
+        return [], []
+    if candidate is None:
+        ids = [m["id"] for m in (_ACCEPTED_LINE.match(ln) for ln in lines) if m]
+        named = f" lists {', '.join(ids)}" if ids else " is not empty"
+        return [], [f"the Accepted limitations section{named}, but only a forge ruling may accept limitations: "
+                    "pass --candidate"]
+    limits = section_body(candidate, _LIMITS_HEAD, end=r"(?m)^#{1,6}[ \t]")
+    flat_limits = None if limits is None else _flat(limits)
+    flat_candidate = _flat(candidate)
+    accepted, problems, listed = [], [], set()
+    for line in lines:
+        m = _ACCEPTED_LINE.match(line)
+        if not m:
+            shown_line = line if len(line) <= 120 else line[:117] + "..."
+            problems.append(f"Accepted limitations: {shown_line!r} is not a line of the form {ACCEPTED_FORM}")
+            continue
+        pid, quote = m["id"], _flat(m["quote"])
+        where = f"accepted limitation {pid}"
+        if pid in listed:
+            problems.append(f"{where} is listed twice")
+            continue
+        listed.add(pid)
+        if pid not in ruled:
+            problems.append(f"{where}: {pid} is not a pooled ID")
+            continue
+        why = []
+        sev = ruled[pid]
+        if sev is None:
+            why.append(f"{pid} is dismissed, so there is nothing to accept")
+        elif sev == "FATAL":
+            why.append(f"{pid} is ruled FATAL, and a FATAL item is never accepted as a limitation")
+        elif sev != "MAJOR":
+            why.append(f"{pid} is ruled {sev}: only an item ruled MAJOR is accepted as a limitation")
+        if not quote:
+            why.append("the quote is empty")
+        elif flat_limits is None:
+            why.append("the candidate has no ## Limitations section")
+        elif quote not in flat_limits:
+            why.append("the quote is in the candidate but outside its ## Limitations section" if quote in flat_candidate
+                       else "the quote is not in the candidate's ## Limitations section, word for word")
+        if why:
+            problems += [f"{where}: {w}" for w in why]
+        else:
+            accepted.append(pid)
+    return accepted, problems
+
+
+def check_ruling(text: str, round1: dict, round2: dict, candidate: str | None = None) -> dict:
+    """The Items table of panel-ruling.md against panel-round1.json and panel-round2.json.
+
+    `candidate` is the text of a forge round's candidate.md: with it, the ruling's Accepted limitations are
+    checked against the candidate's `## Limitations` section; without it, the ruling may accept none.
+    The answer adds `open` (the IDs ruled FATAL, then also those ruled MAJOR and not accepted, in table order;
+    pooled items with no row follow at their pooled severity), `accepted` (the IDs validly accepted) and
+    `reseat` (the distinct personas among the open items' sources, sorted).
+    """
     pooled = {p.get("id"): p for p in (round1 or {}).get("pooled", []) if isinstance(p, dict)}
     answered = len((round1 or {}).get("seats") or [])
     stances = (round2 or {}).get("stances") or {}
     problems, seen = [], []
+    ruled: dict = {}
     rows = _table_rows(text or "")
     if not rows:
         problems.append("the ruling has no Items table rows (| P01 | ... |)")
@@ -737,9 +843,11 @@ def check_ruling(text: str, round1: dict, round2: dict) -> dict:
                 or (m["note"] and m["word"] == "dismissed"):
             problems.append(f"{pid}: the ruling {ruling!r} is not one of {', '.join(RULINGS)}, with at most "
                             "(narrowed) or (sub-point withdrawn) after any but dismissed")
+            ruled.setdefault(pid, item.get("severity"))
             continue
         old = item.get("severity")
         word = m["word"]
+        ruled.setdefault(pid, _ruled_severity(word, sev_cell, old))
         if word in ("stands", "upheld") and sev_cell != old:
             problems.append(f"{pid}: {word}, so Severity reads {old!r}, not {sev_cell!r}")
         elif word == "dismissed" and sev_cell != "none":
@@ -756,8 +864,15 @@ def check_ruling(text: str, round1: dict, round2: dict) -> dict:
                 if word == "upgraded" and lower or word == "upgraded" and f["new"] == old:
                     problems.append(f"{pid}: upgraded, but {f['new']} is not above {old}")
     problems += [f"{pid} has no row in the Items table" for pid in pooled if pid not in seen]
+    for pid, item in pooled.items():            # no row: the item leaves the ruling as it was pooled
+        ruled.setdefault(pid, item.get("severity"))
+    accepted, why = check_accepted(text or "", ruled, candidate)
+    problems += why
+    open_ids = [pid for pid, sev in ruled.items() if sev == "FATAL" or (sev == "MAJOR" and pid not in accepted)]
+    reseat = sorted({str(s["persona"]) for pid in open_ids for s in pooled[pid].get("sources") or []
+                     if isinstance(s, dict) and s.get("persona")})
     out = {"task": "rule", "ok": not problems, "rows": len(rows), "problems": problems, "kept": [], "rejected": [],
-           "missing_pairs": [], "counts": {}}
+           "missing_pairs": [], "counts": {}, "open": open_ids, "accepted": accepted, "reseat": reseat}
     out["retry"] = None if out["ok"] else (
         "Your ruling failed the check: " + " | ".join(problems) +
         ". Write the whole corrected panel-ruling.md to the same file.")

@@ -197,3 +197,39 @@ def test_a_redo_moves_the_cleared_stages_calls_into_the_notes(cli, paths, new_id
     assert meta["calls"] == {}
     assert any("30 subagent calls" in line and "tournament" in line for line in out["changed"])
     assert "30 subagent calls" in body
+
+
+# -- the per-run subagent cap (2026-12-13) --------------------------------------------------------------------
+def test_show_calls_and_next_give_the_runs_calls_against_the_cap(cli, new_idea):
+    one = new_idea()
+    assert cli("idea", "show", one)[1]["data"]["calls_cap"] == {"limit": 120, "used": 0, "left": 120}
+    assert cli("idea", "next", one)[1]["data"]["calls_cap"] == {"limit": 120, "used": 0, "left": 120}
+    out = cli("idea", "calls", one, "tournament", "35", "--model", "sonnet")[1]["data"]
+    assert out["calls_cap"] == {"limit": 120, "used": 35, "left": 85}
+    out = cli("idea", "calls", one, "forge", "80", "--model", "opus")[1]["data"]
+    assert out["calls_cap"] == {"limit": 120, "used": 115, "left": 5}
+    out = cli("idea", "calls", one, "forge", "8", "--model", "opus")[1]["data"]     # a last round's retries
+    assert out["calls_cap"] == {"limit": 120, "used": 123, "left": 0}               # never below 0
+    shown = cli("idea", "show", one)[1]["data"]
+    assert shown["calls_cap"]["used"] == shown["calls_total"]["calls"] == 123
+    assert cli("idea", "next", one)[1]["data"]["calls_cap"] == shown["calls_cap"]
+
+
+def test_the_cap_is_the_configs(cli, new_idea):
+    one = new_idea()
+    cli("idea", "calls", one, "tournament", "30", "--model", "sonnet")
+    assert cli("config", "set", "idea_run_subagent_cap", "100")[0] == 0
+    want = {"limit": 100, "used": 30, "left": 70}
+    assert cli("idea", "show", one)[1]["data"]["calls_cap"] == want
+    assert cli("idea", "next", one)[1]["data"]["calls_cap"] == want
+    assert cli("idea", "calls", one, "forge", "10", "--model", "opus")[1]["data"]["calls_cap"]["left"] == 60
+
+
+def test_a_config_without_a_usable_cap_falls_back_to_the_default(paths, new_idea):
+    from brutal_scholar.config import Config
+    idea = ideas.load(paths, new_idea())
+    for value in (None, 0, -4, "lots", True):
+        cfg = Config()
+        cfg.idea_run_subagent_cap = value
+        assert ideas.calls_cap(idea, cfg)["limit"] == 120
+    assert ideas.calls_cap(idea)["limit"] == 120

@@ -7,7 +7,9 @@ WORKSTREAM E owns this file. Ideas never leave the machine (ADR 0003): no action
                                                as captured; the inbox file's front matter (capture
                                                time, channel) goes into idea.md
     idea list [--state S]
-    idea show <id>                             meta, the next stage and the artifacts present
+    idea show <id>                             meta, the next stage and the artifacts present; the run's
+                                               subagent calls against its cap (`calls_cap`, also in
+                                               `idea calls` and `idea next`)
     idea set <id> [--state S] [--revisit DATE] [--reason TEXT] [--project SLUG] [--mode full|quick]
                   [--note TEXT] [--redo STAGE ...]
                                                --redo sets the stage's files and working files aside in old/
@@ -132,7 +134,7 @@ def run(args, ctx):
         return {"ideas": shown, "total": len(shown), "counts": counts}
 
     if action == "show":
-        return ideas.show(ideas.load(paths, args.id))
+        return ideas.show(ideas.load(paths, args.id), cfg)
 
     if action == "set":
         idea = ideas.load(paths, args.id)
@@ -141,13 +143,13 @@ def run(args, ctx):
                                 now=now, warn=ctx.warn)
 
     if action == "stage":
-        return ideas.checkpoint(paths, ideas.load(paths, args.id), args.stage, now, ctx.warn)
+        return ideas.checkpoint(paths, ideas.load(paths, args.id), args.stage, now, ctx.warn, cfg)
 
     if action == "calls":
-        return ideas.record_calls(ideas.load(paths, args.id), args.stage, args.count, args.model, now)
+        return ideas.record_calls(ideas.load(paths, args.id), args.stage, args.count, args.model, now, cfg)
 
     if action == "next":
-        return ideas.next_info(ideas.load(paths, args.id))
+        return ideas.next_info(ideas.load(paths, args.id), cfg)
 
     if action == "similar":
         if args.id == "-":

@@ -399,7 +399,8 @@ def plan(meta: dict) -> tuple[str | None, bool]:
     return None, False
 
 
-def next_info(idea: Idea) -> dict:
+def next_info(idea: Idea, cfg=None) -> dict:
+    """The next stage to run, and the run's subagent calls against its cap (`cfg`'s, or the default)."""
     stage, stale = plan(idea.meta)
     held = idea.state in HELD
     nxt = None if held else stage
@@ -408,7 +409,7 @@ def next_info(idea: Idea) -> dict:
         "done": dict(idea.stages), "next": nxt, "stale": bool(stale and not held),
         "skill": SKILLS.get(nxt) if nxt else None, "writes": list(ARTIFACTS[nxt]) if nxt else [],
         "complete": stage is None, "held": idea.state if held else None,
-        "folder": shown(idea.folder),
+        "folder": shown(idea.folder), "calls_cap": calls_cap(idea, cfg),
     }
     if held:
         out["why"] = (f"{idea.id} is {idea.state}. Reopen it with `brutal-scholar idea set {idea.id} "
@@ -418,7 +419,7 @@ def next_info(idea: Idea) -> dict:
     return out
 
 
-def checkpoint(paths: DataPaths, idea: Idea, stage: str, now: datetime, warn: Warn = _quiet) -> dict:
+def checkpoint(paths: DataPaths, idea: Idea, stage: str, now: datetime, warn: Warn = _quiet, cfg=None) -> dict:
     """Mark one stage done. Its artifact must be there and not empty."""
     if stage not in STAGES:
         raise UsageError(f"{clean(stage, 40)!r} is not a stage.", "Stages: " + ", ".join(STAGES) + ".")
@@ -440,7 +441,7 @@ def checkpoint(paths: DataPaths, idea: Idea, stage: str, now: datetime, warn: Wa
         idea.body = add_note(idea.body, now, "state seed -> researched (the brief is ready).")
     save(idea, now)
     append_jsonl(paths.idea_runs, {"at": stamp(now), "id": idea.id, "stage": stage, "mode": idea.mode})
-    return {"checkpointed": stage, "at": stamp(now), "state_changed_to": became, **next_info(idea)}
+    return {"checkpointed": stage, "at": stamp(now), "state_changed_to": became, **next_info(idea, cfg)}
 
 
 def _claim_dir(parent: Path, name: str) -> Path:
@@ -500,7 +501,25 @@ def calls_total(idea: Idea) -> dict:
     return {"calls": sum(by_stage.values()), "by_model": dict(sorted(by_model.items())), "by_stage": by_stage}
 
 
-def record_calls(idea: Idea, stage: str, count, model: str, now: datetime) -> dict:
+def run_cap(cfg=None) -> int:
+    """The most subagent calls one idea's run may make, all stages together (`idea_run_subagent_cap`).
+    The default when the config has none, or a value that is not a whole number of at least 1."""
+    from .config import IDEA_RUN_SUBAGENT_CAP
+    value = getattr(cfg, "idea_run_subagent_cap", None)
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        return IDEA_RUN_SUBAGENT_CAP
+    return value
+
+
+def calls_cap(idea: Idea, cfg=None) -> dict:
+    """The run's recorded subagent calls against its cap: {"limit", "used", "left"}, `left` never below 0.
+    The forge reads `left` before each round and stops when the round's first tries would not fit."""
+    limit = run_cap(cfg)
+    used = calls_total(idea)["calls"]
+    return {"limit": limit, "used": used, "left": max(0, limit - used)}
+
+
+def record_calls(idea: Idea, stage: str, count, model: str, now: datetime, cfg=None) -> dict:
     """Add `count` subagent calls on `model` to the stage's tally in idea.md, with a dated note line."""
     if stage not in STAGES:
         raise UsageError(f"{clean(stage, 40)!r} is not a stage.", "Stages: " + ", ".join(STAGES) + ".")
@@ -520,7 +539,8 @@ def record_calls(idea: Idea, stage: str, count, model: str, now: datetime) -> di
     idea.body = add_note(idea.body, now, f"{stage}: {n} subagent call{'' if n == 1 else 's'} on {name}.")
     save(idea, now)
     return {"id": idea.id, "stage": stage, "added": {name: n}, "stage_calls": dict(per),
-            "calls": {k: dict(v) for k, v in idea.calls.items()}, "calls_total": calls_total(idea)}
+            "calls": {k: dict(v) for k, v in idea.calls.items()}, "calls_total": calls_total(idea),
+            "calls_cap": calls_cap(idea, cfg)}
 
 
 # -- the record as an agent sees it ----------------------------------------------------------
@@ -536,7 +556,7 @@ def summary(idea: Idea) -> dict:
     }
 
 
-def show(idea: Idea) -> dict:
+def show(idea: Idea, cfg=None) -> dict:
     artifacts = []
     try:
         children = sorted(idea.folder.iterdir(), key=lambda c: (c.name not in KNOWN_FILES,
@@ -551,9 +571,9 @@ def show(idea: Idea) -> dict:
         artifacts.append({"name": child.name, "folder": child.is_dir(),
                           "bytes": 0 if child.is_dir() else st.st_size,
                           "modified": iso(datetime.fromtimestamp(st.st_mtime, timezone.utc))})
-    return {**summary(idea), **{k: v for k, v in next_info(idea).items() if k not in ("id", "state", "mode")},
+    return {**summary(idea), **{k: v for k, v in next_info(idea, cfg).items() if k not in ("id", "state", "mode")},
             "calls": {k: dict(v) for k, v in idea.calls.items()}, "calls_total": calls_total(idea),
-            "artifacts": artifacts, "seed_path": shown(idea.folder / "seed.md"),
+            "calls_cap": calls_cap(idea, cfg), "artifacts": artifacts, "seed_path": shown(idea.folder / "seed.md"),
             "notes": clean(idea.body, 4000)}
 
 
