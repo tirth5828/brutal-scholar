@@ -169,7 +169,7 @@ def _set(args, paths, cfg) -> dict:
         new = "" if word.lower() in _NONE else _norm(word)
     elif args.key == "idea_daily_runs":
         word = args.value.strip()
-        if not word.isdigit():
+        if not re.fullmatch(r"[0-9]+", word):       # ASCII digits: str.isdigit() takes "²", which int() refuses
             raise UsageError(f"idea_daily_runs is a whole number of full idea runs a day, not {args.value!r}.",
                              "For example: brutal-scholar config set idea_daily_runs 3  (0 pauses new runs)")
         new = int(word)

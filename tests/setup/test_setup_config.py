@@ -79,6 +79,10 @@ def test_the_daily_budget_and_the_panel_cap(cli, data):
     assert cli("config", "set", "idea_daily_runs", "5")[0] == 0 and stored(data)["idea_daily_runs"] == 5
     assert cli("config", "set", "idea_daily_runs", "0")[0] == 0 and stored(data)["idea_daily_runs"] == 0
     assert cli("config", "set", "idea_daily_runs", "-1")[0] == 2
+    for bad in ("²", "٣", "3.0", "three"):                  # "²".isdigit() is True, and int("²") raises
+        code, out = cli("config", "set", "idea_daily_runs", bad)
+        assert code == 2 and "idea_daily_runs is a whole number" in out["error"]["message"], bad
+    assert stored(data)["idea_daily_runs"] == 0
     assert cli("config", "set", "panel_cap", "4")[0] == 0 and stored(data)["panel_cap"] == 4
     assert cli("config", "set", "panel_cap", "none")[0] == 0 and stored(data)["panel_cap"] is None
     assert cli("config", "set", "panel_cap", "zero")[0] == 2
@@ -97,7 +101,7 @@ def test_the_per_run_subagent_cap(cli, data):
     assert cli("config", "show")[1]["data"]["config"]["idea_run_subagent_cap"] == 120
     assert cli("config", "set", "idea_run_subagent_cap", "90")[0] == 0 and stored(data)["idea_run_subagent_cap"] == 90
     assert cli("config", "set", "idea_run_subagent_cap", " 1 ")[0] == 0 and stored(data)["idea_run_subagent_cap"] == 1
-    for bad in ("0", "-5", "lots", "1.5", "", "none"):
+    for bad in ("0", "-5", "lots", "1.5", "", "none", "²"):
         code, out = cli("config", "set", "idea_run_subagent_cap", bad)
         assert code == 2, bad
         assert "idea_run_subagent_cap is a whole number of subagent calls, at least 1" in out["error"]["message"]
