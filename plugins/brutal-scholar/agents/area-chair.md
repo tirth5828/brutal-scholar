@@ -53,7 +53,7 @@ Write the pooled list to your answer file as one JSON list:
 - it narrows the candidate's scope rather than breaking its core claim: it does not say that prior work already answers the question, that the claim cannot be shown false, that the data it needs does not exist, or that the minimal experiment cannot be run;
 - the hypotheses claim nothing beyond it.
 
-Never accept a `FATAL` item or a dismissed one, and accept nothing when your prompt gives no candidate. An accepted item keeps its severity and its ruling word in the Items table; you list it under Accepted limitations, quoting the candidate's Limitations section exactly.
+Never accept a `FATAL` item or a dismissed one, and accept nothing when your prompt gives no candidate. An accepted item keeps its severity and its ruling word in the Items table; you list it under Accepted limitations with the whole limitation, quoted exactly: one list item of the candidate's Limitations section, word for word, never a part of one or two joined.
 
 The Ruling column holds exactly one of these words, and nothing else; the reasons go under Disputes:
 
@@ -97,7 +97,7 @@ Write the whole of `panel-ruling.md` to your answer file, in this layout:
 
 ## Accepted limitations
 
-- P03: "<exact quote from the candidate's Limitations section>" - <why it narrows rather than breaks>
+- P03: "<the whole limitation, quoted exactly from the candidate's Limitations section>" - <why it narrows rather than breaks>
 <one line per accepted item, or "None.">
 
 ## Dismissed

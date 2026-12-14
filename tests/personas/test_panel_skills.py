@@ -209,8 +209,10 @@ def test_only_a_forge_ruling_accepts_a_major_item_as_a_stated_limitation():
                       "the hypotheses claim nothing beyond it", "Never a `FATAL` item, never a dismissed one",
                       "keeps its severity and its ruling word in the Items table",
                       "a section `## Accepted limitations`, after Disputes",
-                      '`- P03: "<exact quote from the candidate\'s Limitations section>" - <why it narrows rather than '
-                      'breaks>`, or `None.`',
+                      '`- P03: "<the whole limitation, quoted exactly from the candidate\'s Limitations section>" - <why '
+                      'it narrows rather than breaks>`, or `None.`',
+                      "a quote that is one whole limitation of the candidate's `## Limitations` section, word for word "
+                      "(one list item, whose wrapped lines count as one; a trailing period aside), never a part of one",
                       "only a forge ruling may accept limitations"):
         assert condition in accepted, condition
     for key in ("`data.open`", "`data.accepted`", "`data.reseat`"):
@@ -228,14 +230,17 @@ def test_the_chair_accepts_limitations_by_the_same_conditions_and_lists_them_aft
                       "does not exist, or that the minimal experiment cannot be run;",
                       "the hypotheses claim nothing beyond it.",
                       "Never accept a `FATAL` item or a dismissed one, and accept nothing when your prompt gives no "
-                      "candidate", "keeps its severity and its ruling word in the Items table"):
+                      "candidate", "keeps its severity and its ruling word in the Items table",
+                      "with the whole limitation, quoted exactly: one list item of the candidate's Limitations "
+                      "section, word for word, never a part of one or two joined"):
         assert condition in accepted, condition
     layout = rule[rule.index("```markdown"):]
     headings = re.findall(r"(?m)^## (.+)$", layout)
     assert headings[headings.index("Disputes") + 1] == "Accepted limitations"
     assert headings.index("Accepted limitations") < headings.index("Dismissed")
-    assert '- P03: "<exact quote from the candidate\'s Limitations section>" - <why it narrows rather than breaks>' \
-        in layout
+    assert '- P03: "<the whole limitation, quoted exactly from the candidate\'s Limitations section>" - <why it ' \
+           'narrows rather than breaks>' in layout
+    assert "exact quote from" not in PANEL + chair
     assert "skips round 2: its `panel-round2.json` holds no stances, and `skipped` says why" in rule
 
 

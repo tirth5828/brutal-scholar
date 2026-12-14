@@ -21,6 +21,8 @@ brutal-scholar idea show <id> --json
 - `forge.md` says "not yet defensible": open with "Not yet defensible", the best candidate so far, and its blockers in one line.
 - No forge (quick mode, or the forge has not run): open with the best candidate so far, the tournament's first, or else the cleaned seed under its chosen reading, labelled "Best candidate so far (not forged)".
 
+**The stated limits come with the question.** When `forge.md` has a `## Limitations` section that lists accepted limitations (not "None."), put them right under the opening line, one line each with its issue ID and round, as `forge.md` gives them: a reader never sees the question without its stated limits. Copy each limitation word for word; never shorten or merge them.
+
 ## Step 3. Write brief.md
 
 Write `brief.md` in the idea's folder, in this order:
@@ -30,6 +32,8 @@ Write `brief.md` in the idea's folder, in this order:
 
 ## Research question
 <as decided in Step 2>
+- Stated limitation (<ID>, round <R>): <the limitation, word for word from forge.md's Limitations>
+(one line per accepted limitation, right under the question; none when forge.md lists none)
 
 ## Closest work
 - <paper, year>: "<quoted passage>" (p. <page>). Difference: <one or two sentences>.
@@ -77,7 +81,7 @@ The brief is read in one sitting: keep each section to its length.
 
 | Section | Length |
 |---|---|
-| Research question | one or two sentences, or the "not yet defensible" line |
+| Research question | one or two sentences, or the "not yet defensible" line; then one line per stated limitation |
 | Closest work | two to four bullets, one quote and one or two sentences each |
 | Read first | two or three lines |
 | Candidates | the table, at most the top five; the rest are in `tournament.md` |

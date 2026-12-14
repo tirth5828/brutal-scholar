@@ -718,14 +718,17 @@ def _ruled_severity(word: str, sev_cell: str, old):
 # -- accepted limitations (a forge ruling only) ---------------------------------------------------------
 # The area chair may accept a MAJOR item that the candidate states under `## Limitations`, when it narrows
 # the candidate's scope rather than breaking its core claim. The ruling lists each in `## Accepted
-# limitations` (after Disputes) as `- P03: "<exact quote from the candidate's Limitations>" - <why>`.
+# limitations` (after Disputes) as `- P03: "<one whole limitation, quoted exactly>" - <why>`. The quote is one
+# list item of the candidate's Limitations section, never a part of one: a fragment could make a limitation
+# sound narrower than the candidate states it.
 
 _ACCEPTED_HEAD = re.compile(r"(?im)^##[ \t]+accepted limitations[ \t]*$")
 _LIMITS_HEAD = re.compile(r"(?im)^##[ \t]+limitations[ \t]*$")
 _ACCEPTED_LINE = re.compile(r"^[-*][ \t]+(?P<id>P\d+)[ \t]*:[ \t]*[\"“](?P<quote>.+?)[\"”][ \t]+"
                             r"[-–—]+[ \t]+(?P<why>\S.*)$")
-ACCEPTED_FORM = ('- P03: "<exact quote from the candidate\'s Limitations section>" - '
+ACCEPTED_FORM = ('- P03: "<one whole limitation of the candidate\'s Limitations section, quoted exactly>" - '
                  '<why it narrows rather than breaks>')
+_LIST_ITEM = re.compile(r"^[ \t]*(?:[-*]|\d+[.)])[ \t]+(?P<text>.*)$")
 
 
 def section_body(text: str, head: re.Pattern, end: str = r"(?m)^#{1,2}[ \t]") -> str | None:
@@ -740,6 +743,27 @@ def section_body(text: str, head: re.Pattern, end: str = r"(?m)^#{1,2}[ \t]") ->
 
 def _flat(text: str) -> str:
     return " ".join(str(text or "").split())
+
+
+def _one_period_off(text: str) -> str:
+    return text[:-1].rstrip() if text.endswith(".") else text
+
+
+def limitation_items(section: str) -> list[str]:
+    """The list items of a Limitations section (`-`, `*` or `1.` markers), each with its whitespace flattened.
+    A line without a marker continues the item above it (a wrapped item); a blank line or a heading ends it."""
+    items: list[list[str]] = []
+    current = None
+    for line in (section or "").splitlines():
+        m = _LIST_ITEM.match(line)
+        if m:
+            current = [m["text"]]
+            items.append(current)
+        elif not line.strip() or line.lstrip().startswith("#"):
+            current = None
+        elif current is not None:
+            current.append(line)
+    return [flat for flat in (_flat(" ".join(parts)) for parts in items) if flat]
 
 
 def check_accepted(text: str, ruled: dict, candidate: str | None) -> tuple[list[str], list[str]]:
@@ -762,7 +786,7 @@ def check_accepted(text: str, ruled: dict, candidate: str | None) -> tuple[list[
         return [], [f"the Accepted limitations section{named}, but only a forge ruling may accept limitations: "
                     "pass --candidate"]
     limits = section_body(candidate, _LIMITS_HEAD, end=r"(?m)^#{1,6}[ \t]")
-    flat_limits = None if limits is None else _flat(limits)
+    items = None if limits is None else [_one_period_off(i) for i in limitation_items(limits)]
     flat_candidate = _flat(candidate)
     accepted, problems, listed = [], [], set()
     for line in lines:
@@ -788,13 +812,22 @@ def check_accepted(text: str, ruled: dict, candidate: str | None) -> tuple[list[
             why.append(f"{pid} is ruled FATAL, and a FATAL item is never accepted as a limitation")
         elif sev != "MAJOR":
             why.append(f"{pid} is ruled {sev}: only an item ruled MAJOR is accepted as a limitation")
-        if not quote:
+        whole = _one_period_off(quote)
+        if not whole:
             why.append("the quote is empty")
-        elif flat_limits is None:
+        elif items is None:
             why.append("the candidate has no ## Limitations section")
-        elif quote not in flat_limits:
-            why.append("the quote is in the candidate but outside its ## Limitations section" if quote in flat_candidate
-                       else "the quote is not in the candidate's ## Limitations section, word for word")
+        elif not items:
+            why.append("the candidate's ## Limitations section lists no limitation (one per list item)")
+        elif whole not in items:
+            if any(whole in item for item in items):
+                why.append("the quote is only part of a limitation: quote the whole limitation, exactly as one list "
+                           "item of the candidate's ## Limitations section states it")
+            elif whole in flat_candidate:
+                why.append("the quote is in the candidate but outside its ## Limitations section")
+            else:
+                why.append("the quote is not one of the limitations in the candidate's ## Limitations section, "
+                           "word for word")
         if why:
             problems += [f"{where}: {w}" for w in why]
         else:

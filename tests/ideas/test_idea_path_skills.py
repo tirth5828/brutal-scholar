@@ -231,19 +231,29 @@ def test_the_pipeline_records_each_stages_subagent_calls():
 
 
 def test_the_forge_records_its_own_calls_after_every_round_and_the_pipeline_does_not_again():
-    """The command moved from Step 5 (the forge run alone) into every round, so the subagent cap sees the calls."""
+    """The command moved from Step 5 (the forge run alone) into every dispatch batch of a round, so the subagent
+    cap sees the calls and a stop loses at most one batch (coordinator review, 12/13: once a round was too wide)."""
     forge = _skill("question-forge")
     cap = _between(forge, "### Watch the subagent cap", "### The forge's searches")
-    record = _between(cap, "**Record after every round.**", "**Check before every round.**")
+    record = _between(cap, "**Record after every dispatch batch.**", "**Check before every round.**")
+    assert "the seats of round 1 or of the re-check, the area chair's pool, the seats of round 2 (when it runs), " \
+           "the area chair's ruling" in record
+    assert "As soon as a batch and its retries are done, record its subagent calls" in record
     assert "brutal-scholar idea calls <id> forge <count> --model <model> --json" in record
     assert "once per model, whether the pipeline or the user runs the forge, so the cap sees them" in record
-    assert "the pipeline does not record the forge's calls again" in record
-    assert "Then record the round's subagent calls" in _section(forge, "## Step 2.")
+    assert "a stop leaves unrecorded at most the batch it cut short" in record
+    assert "Record each batch once: the pipeline does not record the forge's calls again" in record
+    assert "**Record after every round.**" not in cap and "When a round's ruling is in, record" not in forge
+    assert "recorded batch by batch while the panel runs" in _section(forge, "## Step 2.")
+    resume = _between(forge, "### Resume a stopped run", "## Step 3.")
+    assert "Calls are recorded batch by batch" in resume
+    assert "never records a finished batch a second time" in resume
+    assert "after each dispatch batch" in _section(_skill("persona-panel"), "## Models and cost")
     step5 = _section(forge, "## Step 5.")
     assert "never record them again here" in step5 and "idea calls" not in step5
     pipeline = _section(_skill("idea-pipeline"), "## Step 2.")
     record = pipeline[pipeline.index("3. Record the subagent calls"):pipeline.index("4. Checkpoint the stage")]
-    assert "The forge records its own calls as it goes" in record
+    assert "The forge records its own calls as it goes, after every dispatch batch of a round" in record
     assert "do not record them again for the forge" in record
     assert "Record its subagent calls (step 3 above; the forge has recorded its own)" in _budget()
 
@@ -434,7 +444,9 @@ def test_a_round_reads_what_is_open_from_the_rulings_check():
 def test_the_revision_may_state_a_major_issue_as_a_limitation_and_forge_md_lists_them():
     revise = _forge_part("5. **Revise.**", "6. **Search the revision.**")
     assert "A MAJOR issue may instead be answered by stating it: add a `## Limitations` section to the candidate, " \
-           "or extend the one it has, one limitation per line" in revise
+           "or extend the one it has, one limitation per list item (`- `), each a whole statement the area chair " \
+           "can quote as it stands" in revise
+    assert "quoting that whole limitation exactly" in _forge_part("3. **Rule.**", "4. **Stop or go on.**")
     assert "narrows the candidate's scope and keeps its core claim" in revise
     assert "make the hypotheses claim nothing beyond it" in revise and "never a FATAL issue" in revise
     assert "Never answer an issue by hiding it" in revise
@@ -455,3 +467,22 @@ def test_the_brief_says_when_the_forge_stopped_at_the_cap():
     assert "[; the forge stopped at the subagent cap (<used> of <limit>)]" in limits
     rule = _between(brief, "**Stopped at the cap.**", "\n\n")
     assert "`forge.md`" in rule and "the calls used and the limit" in rule
+
+
+def test_the_brief_shows_the_stated_limits_right_under_the_question():
+    """A research question with accepted limitations is never shown without them (coordinator review, 12/13)."""
+    brief, template = _brief_template()
+    question = _between(template, "## Research question", "## Closest work")
+    lines = [ln for ln in question.splitlines()[1:] if ln.strip()]
+    assert lines[0] == "<as decided in Step 2>"
+    assert lines[1] == "- Stated limitation (<ID>, round <R>): <the limitation, word for word from forge.md's Limitations>"
+    rule = _between(brief, "**The stated limits come with the question.**", "\n\n")
+    for said in ("`forge.md` has a `## Limitations` section", "right under the opening line",
+                 "one line each with its issue ID and round", "never sees the question without its stated limits",
+                 "word for word"):
+        assert said in rule, said
+    assert rule in _section(brief, "## Step 2.")                     # decided with the opening line
+    lengths = _between(brief, "| Section | Length |", "\n\n")
+    assert "then one line per stated limitation" in lengths
+    forge_limits = _between(_skill("question-forge"), "## Limitations\n- <the limitation", "## Risks")
+    assert "accepted in round <R> (<ID>)" in forge_limits          # where the brief takes the ID and round from

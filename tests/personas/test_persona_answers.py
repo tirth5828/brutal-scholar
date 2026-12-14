@@ -410,7 +410,16 @@ def test_a_ruling_that_accepts_nothing_passes_with_or_without_the_candidate(tmp_
     (ENGLISH.replace("P03", "P09"), "accepted limitation P09: P09 is not a pooled ID"),
     (ENGLISH + "\n" + ENGLISH, "accepted limitation P03 is listed twice"),
     (ENGLISH.replace("English-language queries only", "every language"),
-     "accepted limitation P03: the quote is not in the candidate's ## Limitations section, word for word"),
+     "accepted limitation P03: the quote is not one of the limitations in the candidate's ## Limitations section"),
+    ('- P03: "English-language" - one word of it.',
+     "accepted limitation P03: the quote is only part of a limitation: quote the whole limitation"),
+    ('- P03: "The study covers English-language queries" - most of it.',
+     "accepted limitation P03: the quote is only part of a limitation: quote the whole limitation"),
+    ('- P03: "Retrieval depth is fixed at k = 10," - the first line of a wrapped item.',
+     "accepted limitation P03: the quote is only part of a limitation"),
+    ('- P03: "The study covers English-language queries only. Retrieval depth is fixed at k = 10, as in the '
+     'baseline." - two limitations in one.',
+     "accepted limitation P03: the quote is not one of the limitations"),
     ('- P03: "Run on MS MARCO dev with the depth the baseline uses." - it narrows the data.',
      "accepted limitation P03: the quote is in the candidate but outside its ## Limitations section"),
     ('- P03: "Swap only the scorer" - the title says so.',
@@ -463,3 +472,29 @@ def test_the_forge_ruling_check_through_the_command(cli, tmp_path):
     assert code == 2 and "candidate.md" in out["error"]["fix"]
     code, out = cli("persona", "check", md, "--task", "ideas-recheck", "--candidate", cand, data=False)
     assert code == 2 and "--task rule" in out["error"]["fix"]
+
+
+def test_the_quote_is_one_whole_limitation_a_trailing_period_aside(tmp_path):
+    r1, r2 = _forge_panel(tmp_path)
+    no_period = ENGLISH.replace("queries only.", "queries only")
+    out = P.check_ruling(FORGE_RULING.format(accepted=no_period), r1, r2, CANDIDATE)
+    assert out["ok"], out["problems"]
+    added = CANDIDATE.replace("as in the baseline.", "as in the baseline")      # the item without its period
+    assert P.check_ruling(FORGE_RULING.format(accepted=DEPTH), r1, r2, added)["ok"]
+
+
+def test_limitations_may_be_numbered_or_starred_and_wrap_over_lines(tmp_path):
+    r1, r2 = _forge_panel(tmp_path)
+    numbered = CANDIDATE.replace("- The study covers", "1. The study covers").replace("- Retrieval depth", "* Retrieval depth")
+    out = P.check_ruling(FORGE_RULING.format(accepted=ENGLISH + "\n" + DEPTH), r1, r2, numbered)
+    assert out["ok"], out["problems"]
+    assert P.limitation_items("\n- One,\n  wrapped.\n\nProse after a blank line.\n2) Two\n") == \
+        ["One, wrapped.", "Two"]
+
+
+def test_a_limitations_section_with_no_list_items_has_nothing_to_accept(tmp_path):
+    r1, r2 = _forge_panel(tmp_path)
+    prose = CANDIDATE.replace("- The study covers", "The study covers").replace("- Retrieval depth", "Retrieval depth")
+    out = P.check_ruling(FORGE_RULING.format(accepted=ENGLISH), r1, r2, prose)
+    assert out["problems"] == ["accepted limitation P03: the candidate's ## Limitations section lists no limitation "
+                               "(one per list item)"]
