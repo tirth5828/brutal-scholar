@@ -56,6 +56,14 @@ def _deferral_warning(ctx, deferred) -> None:
                  "to fill the gap, and report the deferred searches as not run.")
 
 
+def _unchecked(data) -> bool:
+    """Did `get` answer from the preprint alone because OpenAlex, which knows the published version, was
+    deferred? Then no DOI-registered record (OpenAlex or Crossref) is among the work's sources."""
+    deferred = any(d.get("source") == "openalex" and d.get("step") == "the work" for d in data.get("deferred") or [])
+    sources = set((data.get("work") or {}).get("sources") or [])
+    return deferred and not sources & {"openalex", "crossref"}
+
+
 def _transport(paths, purpose: str):
     """The real transport, tagged with the purpose. A review's tag also logs into that review's folder."""
     from .. import discover
@@ -107,6 +115,10 @@ def run(args, ctx):
         data = discover.get_work(args.id, transport=transport, library=discover.library_finder(paths))
         if not data["found"] and not data["deferred"]:
             ctx.warn("No source knows this identifier. Check it, or find the paper with `sources search`.")
+        if data["found"] and _unchecked(data):
+            ctx.warn("The published version was not checked: OpenAlex could not answer and no publisher DOI was "
+                     "known, so the venue and year are the arXiv preprint's and may change. Run the same command "
+                     "later before citing the venue and year.")
     else:                                                # fetch
         data = discover.fetch(args.id, paths=paths, transport=transport)
         if not data["fetched"]:

@@ -111,6 +111,72 @@ def test_get_falls_back_to_crossref_when_openalex_has_nothing(cli, use):
     assert out["data"]["work"]["title"] == "Deep learning"
 
 
+RESTING = "cooling-off: api.openalex.org server error, 240 s left"
+MALDACENA_DOI = "10.1023/a:1026654312961"                  # in arXiv's own record of hep-th/9711200
+ATMP = "Advances in Theoretical and Mathematical Physics"
+
+
+def _crossref_url(doi: str) -> str:
+    import urllib.parse
+    return f"https://api.crossref.org/works/{urllib.parse.quote(doi, safe='')}"
+
+
+def _maldacena(transport, *, openalex: bool):
+    """hep-th/9711200 with OpenAlex either answering (its record of the published version) or resting."""
+    url = _openalex_url("10.48550/arxiv.hep-th/9711200")
+    if openalex:
+        record = _oa_work(MALDACENA_DOI, title="The Large N Limit of Superconformal Field Theories and Supergravity",
+                          is_oa=False)
+        record.update(publication_year=1998, primary_location={"source": {"display_name": ATMP}},
+                      locations=[{"landing_page_url": "https://arxiv.org/abs/hep-th/9711200"}])
+        transport.add(url, body=json.dumps(record), headers={"Content-Type": "application/json"})
+    else:
+        transport.add(url, status=0, error=RESTING)
+    transport.add(_crossref_url(MALDACENA_DOI), headers={"Content-Type": "application/json"}, body=json.dumps(
+        {"message": {"DOI": MALDACENA_DOI, "type": "journal-article", "container-title": [ATMP],
+                     "title": ["The Large N Limit of Superconformal Field Theories and Supergravity"],
+                     "author": [{"given": "Juan", "family": "Maldacena"}], "issued": {"date-parts": [[1998]]}}}))
+    return transport
+
+
+def _fields(work):
+    return work["venue"], work["year"], work["ids"].get("doi"), work["ids"].get("arxiv")
+
+
+def test_get_gives_the_same_venue_and_year_whether_or_not_openalex_answers(cli, use):
+    """Regression (dry run, 2026-12-14): `sources get` gave the arXiv record's year and venue while
+    OpenAlex rested after an outage, and the published version's once it was back. With OpenAlex
+    resting, the DOI in arXiv's own record is looked up at Crossref, and the answer is the same."""
+    use(_maldacena(replay(), openalex=True))
+    code, out = cli("sources", "get", "hep-th/9711200")
+    assert code == 0 and out["data"]["work"]["sources"] == ["openalex", "arxiv"]
+    with_openalex = _fields(out["data"]["work"])
+    transport = use(_maldacena(replay(), openalex=False))
+    code, out = cli("sources", "get", "hep-th/9711200")
+    assert code == 0 and out["data"]["work"]["sources"] == ["arxiv", "crossref"]
+    assert _fields(out["data"]["work"]) == with_openalex == (ATMP, 1998, MALDACENA_DOI, "hep-th/9711200")
+    assert out["data"]["deferred"][0]["source"] == "openalex"
+    assert any("crossref: work by DOI" in r["purpose"] for r in transport.requests)
+
+
+def test_get_of_a_preprint_while_openalex_rests_says_the_published_version_was_not_checked(cli, use):
+    transport = replay()
+    transport.add(_openalex_url("10.48550/arxiv.1706.03762"), status=0, error=RESTING)
+    use(transport)
+    code, out = cli("sources", "get", "1706.03762")
+    w = out["data"]["work"]
+    assert code == 0 and w["sources"] == ["arxiv"] and (w["venue"], w["year"]) == ("arXiv", 2017)
+    assert out["data"]["deferred"] == [{"source": "openalex", "step": "the work",
+                                        "reason": "source resting (server error, 240 s left)"}]
+    assert any("published version was not checked" in x and "venue and year" in x for x in out["warnings"])
+
+
+def test_get_with_openalex_answering_has_no_such_warning(cli, use):
+    use(replay())
+    code, out = cli("sources", "get", "1706.03762")
+    assert code == 0 and not any("published version" in x for x in out["warnings"])
+
+
 def test_get_by_a_publisher_doi_shows_that_doi(cli, use):
     use(replay())
     code, out = cli("sources", "get", "10.18653/v1/N19-1423")
