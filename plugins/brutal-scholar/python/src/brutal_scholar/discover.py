@@ -49,6 +49,7 @@ from .sources.dblp import DBLP, DblpClient
 from .sources.openalex import OpenAlexClient
 
 QUERY_MAX = 300
+SENT_MAX = 1000          # a source's own query expression, as `searched` shows it (arXiv's adds field names)
 DEFAULT_SOURCES = (OPENALEX, ARXIV, CROSSREF, CORE)
 ALL_SOURCES = DEFAULT_SOURCES + (DBLP,)          # dblp only on request: it asks for 10 s between requests
 HOSTS = {OPENALEX: OPENALEX_HOST, ARXIV: "export.arxiv.org", CROSSREF: "api.crossref.org",
@@ -465,11 +466,18 @@ def library_finder(paths) -> Callable[[Ids, str, str | None], str | None]:
 
 
 def _searched(name: str, lookup: Lookup, step: str = "") -> dict:
+    """One line of `searched`. A source that rewrites the query (arXiv) also gives the query it sent:
+    `query` is the one whose answer this is, and `step` says when that was a fallback, after which query."""
     item = {"source": name, "status": lookup.status, "count": len(lookup.works)}
+    sent = getattr(lookup, "sent", None) or []
+    if not step and len(sent) > 1:
+        step = f"fallback after no hits for: {clean(sent[0], SENT_MAX)}"
     if step:
         item["step"] = step
     if lookup.status != "ok" and lookup.reason:
         item["reason"] = clean(lookup.reason, 200)
+    if sent:
+        item["query"] = clean(sent[-1], SENT_MAX)
     return item
 
 

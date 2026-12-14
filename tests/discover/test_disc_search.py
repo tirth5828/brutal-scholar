@@ -2,7 +2,7 @@
 import io
 
 import pytest
-from disckit import FAILURES, TOPIC, add_entry, lookup, replay, work
+from disckit import FAILURES, FALLBACK, NO_HIT, NO_HIT_ANY, NO_HIT_FIRST, TOPIC, add_entry, lookup, replay, work
 from disckit import no_transport, paths, use  # noqa: F401  (fixtures)
 
 from brutal_scholar import discover
@@ -94,6 +94,28 @@ def test_search_merges_the_sources_and_lists_what_was_searched(cli, use):
         assert set(r) >= {"source", "title", "authors", "year", "venue", "ids", "abstract", "oa_url", "in_library"}
     assert all(req["purpose"].startswith("idea-0007 | ") for req in transport.requests)
     assert out["content_notice"]
+
+
+def test_the_arxiv_line_of_searched_names_the_query_sent(cli, use):
+    transport = use(replay())
+    code, out = cli("sources", "search", TOPIC, "-k", "5", "--source", "arxiv")
+    assert code == 0 and out["data"]["searched"] == [
+        {"source": "arxiv", "status": "ok", "count": 5,
+         "query": "all:retrieval AND all:augmented AND all:generation"}]
+    assert len(transport.requests) == 1
+
+
+def test_an_arxiv_query_with_no_hits_falls_back_once_and_says_so(cli, use):
+    transport = use(replay(extra=(FALLBACK,)))
+    code, out = cli("sources", "search", NO_HIT, "-k", "5", "--year", "2020-2025", "--source", "arxiv",
+                    "--purpose", "idea-0002")
+    assert code == 0 and out["ok"], out
+    data = out["data"]
+    assert data["searched"] == [{"source": "arxiv", "status": "ok", "count": 5, "query": NO_HIT_ANY,
+                                 "step": f"fallback after no hits for: {NO_HIT_FIRST}"}]
+    assert data["query"] == NO_HIT and len(data["results"]) == 5 and data["deferred"] == []
+    assert [r["purpose"] for r in transport.requests] == ["idea-0002 | arxiv: topic search",
+                                                          "idea-0002 | arxiv: topic search, fallback"]
 
 
 def test_dblp_is_asked_only_when_named(cli, use):
