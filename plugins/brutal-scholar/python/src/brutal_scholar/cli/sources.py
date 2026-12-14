@@ -46,7 +46,7 @@ def register(sub, common):
     f = s.add_parser("fetch", parents=[common], help="download an open-access PDF and its page-anchored text")
     f.add_argument("id", help="a DOI, arXiv ID or OpenAlex ID")
     f.add_argument("--purpose", default="")
-    s.add_parser("budget", parents=[common], help="requests left today per source")
+    s.add_parser("budget", parents=[common], help="searches left today (OpenAlex) and each source's pace")
 
 
 def _deferral_warning(ctx, deferred) -> None:
