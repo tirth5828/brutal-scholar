@@ -36,12 +36,14 @@ def test_an_empty_list_is_a_valid_answer():
 
 def test_the_dry_runs_missing_severity_is_rejected_with_the_exact_reason():
     no_severity = {k: v for k, v in ITEM.items() if k != "severity"}
-    out = P.check_answer("ideas test", [ITEM, no_severity, {**ITEM, "severity": "major"}, {**ITEM, "evidence": " "}])
+    out = P.check_answer("ideas test", [ITEM, no_severity, {**ITEM, "severity": "major"}, {**ITEM, "evidence": " "},
+                                        {**ITEM, "severity": " MAJOR"}])
     assert not out["ok"] and len(out["kept"]) == 1
     assert out["rejected"] == [
         {"index": 1, "reasons": ["`severity` is missing"]},
         {"index": 2, "reasons": ["`severity` is 'major', not one of FATAL, MAJOR, MINOR, UNCERTAIN"]},
         {"index": 3, "reasons": ["`evidence` is empty"]},
+        {"index": 4, "reasons": ["`severity` is ' MAJOR', not one of FATAL, MAJOR, MINOR, UNCERTAIN"]},
     ]
     assert "element 1: `severity` is missing" in out["retry"] and "same file" in out["retry"]
 

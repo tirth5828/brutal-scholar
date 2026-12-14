@@ -458,7 +458,7 @@ def _check_item(el: dict) -> list[str]:
     why = [f"`{k}` is missing" for k in _missing(el, ITEM_KEYS)]
     why += [f"`{k}` is not text" for k in ITEM_KEYS if k in el and not isinstance(el[k], str)]
     sev = el.get("severity")
-    if "severity" in el and isinstance(sev, str) and sev.strip() not in SEVERITIES:
+    if "severity" in el and isinstance(sev, str) and sev not in SEVERITIES:
         why.append(f"`severity` is {sev!r}, not one of {', '.join(SEVERITIES)}")
     if "evidence" in el and isinstance(el["evidence"], str) and not _text(el["evidence"]):
         why.append("`evidence` is empty")
