@@ -242,9 +242,9 @@ def test_has_margin_line_numbers(text, expected):
 # -- author lines -----------------------------------------------------------------------------------------
 def test_author_lines_sit_between_title_and_abstract(tmp_path):
     probe = probe_pdf(make(tmp_path / "p.pdf", stamp="2501.01234v1",
-                           authors=["Ada Example1, Bo Sample2 and Tirth Joshi1*", "1 Savanna University  2 Herd Lab",
+                           authors=["Ada Example1, Bo Sample2 and Kim Varga1*", "1 Savanna University  2 Herd Lab",
                                     "ada@savanna.example"]))
-    assert probe.author_lines == ["Ada Example1, Bo Sample2 and Tirth Joshi1*", "1 Savanna University  2 Herd Lab",
+    assert probe.author_lines == ["Ada Example1, Bo Sample2 and Kim Varga1*", "1 Savanna University  2 Herd Lab",
                                   "ada@savanna.example"]
 
 
@@ -256,9 +256,9 @@ def test_author_lines_with_a_wrapped_title_and_at_most_six(tmp_path):
 
 
 def test_author_lines_from_the_shared_generator(tmp_path):
-    probe = probe_pdf(make_paper(tmp_path / "z.pdf", authors="Tirth Joshi, Ada Example", doi="10.1234/x",
+    probe = probe_pdf(make_paper(tmp_path / "z.pdf", authors="Kim Varga, Ada Example", doi="10.1234/x",
                                  **PAPERS["zebra"]))
-    assert probe.author_lines == ["Tirth Joshi, Ada Example", "https://doi.org/10.1234/x"]
+    assert probe.author_lines == ["Kim Varga, Ada Example", "https://doi.org/10.1234/x"]
 
 
 @pytest.mark.parametrize("text,title,expected", [

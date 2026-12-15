@@ -6,8 +6,8 @@ from brutal_scholar.kinds import (decide_kind, identity_is_empty, name_matches, 
                                   parse_author_lines)
 from brutal_scholar.model import Author
 
-ME = AuthorIdentity(names=["Tirth Joshi"], orcid="0000-0002-1825-0097", openalex="A5023888391")
-ME_NAMES_ONLY = AuthorIdentity(names=["Tirth Joshi", "Tirth R. Joshi"])
+ME = AuthorIdentity(names=["Kim Varga"], orcid="0000-0002-1825-0097", openalex="A5023888391")
+ME_NAMES_ONLY = AuthorIdentity(names=["Kim Varga", "Kim R. Varga"])
 OTHER_ORCID = "0000-0001-5109-3700"
 
 
@@ -17,68 +17,68 @@ def A(name, orcid=None, openalex=None):
 
 @pytest.mark.parametrize("authors,public,identity,latex,expected", [
     # a match by ID: own work, confirmed
-    ([A("Ada Example"), A("T. Joshi", orcid="0000-0002-1825-0097")], True, ME, False, ("own-paper", True)),
-    ([A("T. Joshi", orcid="https://orcid.org/0000-0002-1825-0097")], False, ME, False, ("draft", True)),
+    ([A("Ada Example"), A("K. Varga", orcid="0000-0002-1825-0097")], True, ME, False, ("own-paper", True)),
+    ([A("K. Varga", orcid="https://orcid.org/0000-0002-1825-0097")], False, ME, False, ("draft", True)),
     ([A("Someone Else Entirely", openalex="https://openalex.org/A5023888391")], True, ME, False, ("own-paper", True)),
-    ([A("Tirth Joshi", openalex="a5023888391")], False, ME, False, ("draft", True)),
+    ([A("Kim Varga", openalex="a5023888391")], False, ME, False, ("draft", True)),
     # a match by name only: own work, to be confirmed
-    ([A("Ada Example"), A("Tirth Joshi")], True, ME, False, ("own-paper", False)),
-    ([A("Tirth Joshi")], False, ME, False, ("draft", False)),
-    ([A("T. Joshi")], True, ME_NAMES_ONLY, False, ("own-paper", False)),
-    ([A("Joshi, Tirth")], False, ME_NAMES_ONLY, False, ("draft", False)),
-    ([A("TIRTH JOSHI")], True, ME_NAMES_ONLY, False, ("own-paper", False)),
-    ([A("Tirth Joshi", openalex="A999999")], True, ME, False, ("own-paper", False)),    # OpenAlex splits people
+    ([A("Ada Example"), A("Kim Varga")], True, ME, False, ("own-paper", False)),
+    ([A("Kim Varga")], False, ME, False, ("draft", False)),
+    ([A("K. Varga")], True, ME_NAMES_ONLY, False, ("own-paper", False)),
+    ([A("Varga, Kim")], False, ME_NAMES_ONLY, False, ("draft", False)),
+    ([A("KIM VARGA")], True, ME_NAMES_ONLY, False, ("own-paper", False)),
+    ([A("Kim Varga", openalex="A999999")], True, ME, False, ("own-paper", False)),    # OpenAlex splits people
     # a namesake with their own ORCID is somebody else
-    ([A("Tirth Joshi", orcid=OTHER_ORCID)], True, ME, False, ("reference", True)),
-    ([A("Tirth Joshi", orcid=OTHER_ORCID)], True, ME_NAMES_ONLY, False, ("own-paper", False)),
+    ([A("Kim Varga", orcid=OTHER_ORCID)], True, ME, False, ("reference", True)),
+    ([A("Kim Varga", orcid=OTHER_ORCID)], True, ME_NAMES_ONLY, False, ("own-paper", False)),
     # no match
     ([A("Ada Example"), A("Bo Sample")], True, ME, False, ("reference", True)),
-    ([A("Tanya Joshi"), A("Tirth Shah")], False, ME, False, ("reference", True)),
-    ([A("Joshi")], True, ME, False, ("reference", True)),
+    ([A("Kate Varga"), A("Kim Shah")], False, ME, False, ("reference", True)),
+    ([A("Varga")], True, ME, False, ("reference", True)),
     ([], True, ME, False, ("reference", True)),
     ([], False, ME, False, ("reference", True)),
     ([A("Ada Example")], False, ME, True, ("reference", True)),        # someone else's LaTeX source
     # an empty identity never claims anything
-    ([A("Tirth Joshi", orcid="0000-0002-1825-0097")], True, AuthorIdentity(), False, ("reference", True)),
-    ([A("Tirth Joshi")], False, AuthorIdentity(names=["", "  "]), True, ("reference", True)),
-    ([], False, AuthorIdentity(dblp="j/TirthJoshi"), True, ("reference", True)),
+    ([A("Kim Varga", orcid="0000-0002-1825-0097")], True, AuthorIdentity(), False, ("reference", True)),
+    ([A("Kim Varga")], False, AuthorIdentity(names=["", "  "]), True, ("reference", True)),
+    ([], False, AuthorIdentity(dblp="j/KimVarga"), True, ("reference", True)),
     # no author known, in a LaTeX project, nothing public: probably the researcher's draft; ask
     ([], False, ME, True, ("draft", False)),
     ([A("Anonymous Author(s)")], False, ME, True, ("draft", False)),
     ([A("Anonymous ACL submission")], False, ME_NAMES_ONLY, True, ("draft", False)),
     ([], True, ME, True, ("reference", True)),
-    ([A("Tirth Joshi")], False, ME, True, ("draft", False)),           # a name match stays a question
+    ([A("Kim Varga")], False, ME, True, ("draft", False)),           # a name match stays a question
 ])
 def test_decide_kind(authors, public, identity, latex, expected):
     assert decide_kind(authors, has_public_record=public, identity=identity, is_latex_project=latex) == expected
 
 
 def test_decide_kind_default_and_none_tolerance():
-    assert decide_kind([A("Tirth Joshi")], has_public_record=True, identity=ME_NAMES_ONLY) == ("own-paper", False)
+    assert decide_kind([A("Kim Varga")], has_public_record=True, identity=ME_NAMES_ONLY) == ("own-paper", False)
     assert decide_kind(None, has_public_record=True, identity=ME) == ("reference", True)
     assert decide_kind([A("")], has_public_record=True, identity=ME) == ("reference", True)
 
 
 @pytest.mark.parametrize("name,spellings,expected", [
-    ("Tirth Joshi", ["Tirth Joshi"], True),
-    ("tirth joshi", ["Tirth Joshi"], True),
-    ("TIRTH JOSHI", ["Tirth Joshi"], True),
-    ("T. Joshi", ["Tirth Joshi"], True),
-    ("T Joshi", ["Tirth Joshi"], True),
-    ("Joshi, Tirth", ["Tirth Joshi"], True),
-    ("Joshi, T.", ["Tirth Joshi"], True),
-    ("Joshi T", ["Tirth Joshi"], True),
-    ("Joshi TR", ["Tirth R. Joshi"], True),
-    ("Tirth R. Joshi", ["Tirth Joshi"], True),
-    ("Tirth Rajesh Joshi", ["Tirth R. Joshi"], True),
-    ("T. R. Joshi", ["Tirth Joshi"], True),
-    ("T.R. Joshi", ["Tirth Joshi"], True),
-    ("Tirth Joshi", ["T. Joshi"], True),
-    ("Tirth Joshi*", ["Tirth Joshi"], True),
-    ("Tirth Joshi1,2", ["Tirth Joshi"], True),
-    ("Tirth Joshi, PhD", ["Tirth Joshi"], True),
-    ("Dr. Tirth Joshi Jr.", ["Tirth Joshi"], True),
-    ("Joshi Tirth", ["Tirth Joshi"], True),
+    ("Kim Varga", ["Kim Varga"], True),
+    ("kim varga", ["Kim Varga"], True),
+    ("KIM VARGA", ["Kim Varga"], True),
+    ("K. Varga", ["Kim Varga"], True),
+    ("K Varga", ["Kim Varga"], True),
+    ("Varga, Kim", ["Kim Varga"], True),
+    ("Varga, K.", ["Kim Varga"], True),
+    ("Varga K", ["Kim Varga"], True),
+    ("Varga KR", ["Kim R. Varga"], True),
+    ("Kim R. Varga", ["Kim Varga"], True),
+    ("Kim Ruth Varga", ["Kim R. Varga"], True),
+    ("K. R. Varga", ["Kim Varga"], True),
+    ("K.R. Varga", ["Kim Varga"], True),
+    ("Kim Varga", ["K. Varga"], True),
+    ("Kim Varga*", ["Kim Varga"], True),
+    ("Kim Varga1,2", ["Kim Varga"], True),
+    ("Kim Varga, PhD", ["Kim Varga"], True),
+    ("Dr. Kim Varga Jr.", ["Kim Varga"], True),
+    ("Varga Kim", ["Kim Varga"], True),
     ("José García", ["Jose Garcia"], True),
     ("Jürgen Müller", ["Jurgen Muller"], True),
     ("Søren Ørsted", ["Soren Orsted"], True),
@@ -90,20 +90,20 @@ def test_decide_kind_default_and_none_tolerance():
     ("Anna Smith-Jones", ["Smith-Jones, Anna"], True),
     ("Bo LI", ["Bo Li"], True),
     ("LI Bo", ["Bo Li"], True),
-    ("Tirth Joshi", ["Someone Else", "Tirth Joshi"], True),
+    ("Kim Varga", ["Someone Else", "Kim Varga"], True),
     # not a match
-    ("Tanya Joshi", ["Tirth Joshi"], False),
-    ("Tirth Shah", ["Tirth Joshi"], False),
-    ("Tirthankar Joshi", ["Tirth Joshi"], False),
-    ("Tirth K. Joshi", ["Tirth R. Joshi"], False),
-    ("R. Joshi", ["Tirth Joshi"], False),
-    ("Joshi", ["Tirth Joshi"], False),
-    ("Tirth", ["Tirth Joshi"], False),
+    ("Kate Varga", ["Kim Varga"], False),
+    ("Kim Shah", ["Kim Varga"], False),
+    ("Kimberly Varga", ["Kim Varga"], False),
+    ("Kim K. Varga", ["Kim R. Varga"], False),
+    ("R. Varga", ["Kim Varga"], False),
+    ("Varga", ["Kim Varga"], False),
+    ("Kim", ["Kim Varga"], False),
     ("Bo Li", ["Bo Lin"], False),
-    ("", ["Tirth Joshi"], False),
-    ("   ", ["Tirth Joshi"], False),
-    ("Tirth Joshi", [], False),
-    ("Tirth Joshi", ["", "  "], False),
+    ("", ["Kim Varga"], False),
+    ("   ", ["Kim Varga"], False),
+    ("Kim Varga", [], False),
+    ("Kim Varga", ["", "  "], False),
 ])
 def test_name_matches(name, spellings, expected):
     assert name_matches(name, AuthorIdentity(names=spellings)) is expected
@@ -156,17 +156,17 @@ def test_parse_author_lines(lines, expected):
 
 
 def test_parse_author_lines_keeps_the_researchers_name_whole():
-    me = AuthorIdentity(names=["Tirth Joshi"])
-    assert names(["Ada Example Tirth Joshi Bo Sample"], me) == ["Ada Example", "Tirth Joshi", "Bo Sample"]
-    assert names(["Ada B. Example Tirth R. Joshi"], me) == ["Ada B. Example", "Tirth R. Joshi"]
-    assert names(["Tirth Joshi Savanna University"], me) == ["Tirth Joshi"]
-    assert names(["T. Joshi1, Ada Example2"], me) == ["T. Joshi", "Ada Example"]
+    me = AuthorIdentity(names=["Kim Varga"])
+    assert names(["Ada Example Kim Varga Bo Sample"], me) == ["Ada Example", "Kim Varga", "Bo Sample"]
+    assert names(["Ada B. Example Kim R. Varga"], me) == ["Ada B. Example", "Kim R. Varga"]
+    assert names(["Kim Varga Savanna University"], me) == ["Kim Varga"]
+    assert names(["K. Varga1, Ada Example2"], me) == ["K. Varga", "Ada Example"]
     assert names(["Ada Example, Bo Sample"], me) == ["Ada Example", "Bo Sample"]
 
 
 def test_author_lines_feed_the_kind_decision():
-    me = AuthorIdentity(names=["Tirth Joshi"])
-    lines = ["Ada Example1 Tirth Joshi2 Bo Sample1", "1 Savanna University 2 Herd Lab", "{ada,tirth}@savanna.example"]
+    me = AuthorIdentity(names=["Kim Varga"])
+    lines = ["Ada Example1 Kim Varga2 Bo Sample1", "1 Savanna University 2 Herd Lab", "{ada,kim}@savanna.example"]
     authors = parse_author_lines(lines, me)
     assert decide_kind(authors, has_public_record=False, identity=me) == ("draft", False)
     assert decide_kind(parse_author_lines(["Ada Example, Bo Sample"], me), has_public_record=False,

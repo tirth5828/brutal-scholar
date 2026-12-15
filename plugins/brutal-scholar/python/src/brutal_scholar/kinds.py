@@ -77,7 +77,7 @@ def _given_tokens(part: str, mixed: bool) -> list[str]:
     """Given names as folded tokens; "J.-P." becomes ["j", "p"].
 
     `mixed`: the whole name is not written in capitals, so a short all-capitals
-    word is a set of initials ("TR Joshi") and not a name ("BO LI").
+    word is a set of initials ("KR Varga") and not a name ("BO LI").
     """
     out: list[str] = []
     for w in (w for w in re.split(r"[\s.\-]+", part) if w):
@@ -85,7 +85,7 @@ def _given_tokens(part: str, mixed: bool) -> list[str]:
         if not f or f in _SUFFIXES:
             continue
         if mixed and w.isupper() and 2 <= len(w) <= 3 and w.isalpha():
-            out.extend(f)                      # compact initials next to a spelled-out name: "TR Joshi"
+            out.extend(f)                      # compact initials next to a spelled-out name: "KR Varga"
         else:
             out.append(f)
     return out
@@ -110,7 +110,7 @@ def _parses(name: str) -> list[tuple[list[str], list[str]]]:
     if "," in raw:
         head, _, tail = raw.partition(",")
         given = _given_tokens(tail.replace(",", " "), mixed)
-        if given:                                   # "Joshi, Tirth"; "Smith, Jr." falls through
+        if given:                                   # "Varga, Kim"; "Smith, Jr." falls through
             return [(given, _family_tokens(head))]
         raw = head
     words = raw.replace(".", ". ").split()
@@ -122,7 +122,7 @@ def _parses(name: str) -> list[tuple[list[str], list[str]]]:
     out = [(_given_tokens(" ".join(words[:-1]), mixed), _family_tokens(words[-1]))]
     last = words[-1].strip(".")
     if last.isupper() and last.isalpha() and len(last) <= 3 and not words[0].isupper():
-        # "Joshi TR" (family name first, then initials) is as likely as "Bo LI"
+        # "Varga KR" (family name first, then initials) is as likely as "Bo LI"
         out.append((list(_fold(last)), _family_tokens(" ".join(words[:-1]))))
     return out
 
@@ -173,8 +173,8 @@ def _names_match(a: str, b: str) -> bool:
 def name_matches(name: str, identity: AuthorIdentity) -> bool:
     """Is `name` one of the researcher's spellings, give or take case, accents, initials and name order?
 
-    "T. Joshi", "Joshi, Tirth", "TIRTH JOSHI" and "Tirth R. Joshi" all match
-    "Tirth Joshi"; "Tanya Joshi" and "Tirth Shah" do not. A family name alone
+    "K. Varga", "Varga, Kim", "KIM VARGA" and "Kim R. Varga" all match
+    "Kim Varga"; "Kate Varga" and "Kim Shah" do not. A family name alone
     never matches a full name.
     """
     if identity is None or not name or not name.strip():

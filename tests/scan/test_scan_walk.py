@@ -203,7 +203,7 @@ def test_acl_from_name(name, expected):
 
 
 @pytest.mark.parametrize("name,expected", [
-    ("resume_2024.pdf", True), ("Tirth-CV.pdf", True), ("offer letter.pdf", True), ("boarding-pass.pdf", True),
+    ("resume_2024.pdf", True), ("Kim-CV.pdf", True), ("offer letter.pdf", True), ("boarding-pass.pdf", True),
     ("covid.pdf", False), ("scanning-tunnelling.pdf", False), ("identity.pdf", False), ("attention.pdf", False),
 ])
 def test_looks_personal_name(name, expected):
