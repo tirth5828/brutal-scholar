@@ -14,8 +14,8 @@ from brutal_scholar.paths import DataPaths
 from brutal_scholar.store import Store
 from helpers.pdfgen import FILLER, PAPERS, make_paper, make_plain
 
-SECRET = "PRIVATE-MARKER-7731"
-PERSONAL_TEXT = f"Dear hiring committee, {SECRET}. I am writing to apply for the position. " + FILLER * 3
+MARKER = "PRIVATE-MARKER-7731"
+PERSONAL_TEXT = f"Dear hiring committee, {MARKER}. I am writing to apply for the position. " + FILLER * 3
 
 
 class Killed(BaseException):
@@ -32,7 +32,7 @@ class Probes:
         self.raise_at: dict[int, BaseException] = {}      # 1-based call number -> what to raise instead
         self.raise_for: dict[str, BaseException] = {}     # file name -> what to raise instead
         self.pins = {"unsure-": ("unsure", ["no references section found"]),
-                     "private-": ("personal", [f"page 1 reads like a personal document: {SECRET}"])}
+                     "private-": ("personal", [f"page 1 reads like a personal document: {MARKER}"])}
         self.override = {}                                # file name -> function(probe) -> probe
 
     def __call__(self, path, candidate=None):
@@ -50,8 +50,8 @@ class Probes:
                 if verdict == "personal":
                     # Whatever a scanner may hand back for a personal file, ingest must write none of it.
                     probe.pages = [PERSONAL_TEXT] * 4
-                    probe.title = probe.meta_title = f"Letter {SECRET}"
-                    probe.author_lines, probe.flags = [f"Sender {SECRET}"], [SECRET]
+                    probe.title = probe.meta_title = f"Letter {MARKER}"
+                    probe.author_lines, probe.flags = [f"Sender {MARKER}"], [MARKER]
         if name in self.override:
             probe = self.override[name](probe)
         return probe
@@ -62,7 +62,7 @@ class Probes:
 
 @pytest.fixture
 def secret():
-    return SECRET
+    return MARKER
 
 
 @pytest.fixture
