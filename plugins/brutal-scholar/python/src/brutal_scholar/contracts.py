@@ -90,9 +90,9 @@ PAGE_MARK = "<!-- page {n} -->"          # written before each page's text; n is
 MIN_PAGES, MAX_PAGES = 4, 120
 MIN_PAGE1_CHARS = 200
 
-# Names the tool only. A project URL in every request from every install is the owner's call
-# (asked 2026-12-04); until then nothing here identifies a person or an account.
-USER_AGENT = "brutal-scholar/{version}"
+# Names the tool and its public page, as the paper sources ask of automated clients
+# (decided 2026-12-13, switched on with the public release). No person, email or account.
+USER_AGENT = "brutal-scholar/{version} (+https://github.com/tirth5828/brutal-scholar)"
 
 
 @runtime_checkable
